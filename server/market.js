@@ -10,21 +10,14 @@ async function fetchCandles(symbol, interval) {
   url.searchParams.set("symbol", symbol);
   url.searchParams.set("interval", interval);
   url.searchParams.set("limit", "160");
-
   const response = await fetch(url, { signal: AbortSignal.timeout(10000) });
   if (!response.ok) throw new Error("Binance market data returned HTTP " + response.status);
   const rows = await response.json();
   if (!Array.isArray(rows)) throw new Error("Unexpected candle response");
-
   const now = Date.now();
   return rows.map((row) => ({
-    openTime: Number(row[0]),
-    open: Number(row[1]),
-    high: Number(row[2]),
-    low: Number(row[3]),
-    close: Number(row[4]),
-    volume: Number(row[5]),
-    closeTime: Number(row[6])
+    openTime: Number(row[0]), open: Number(row[1]), high: Number(row[2]),
+    low: Number(row[3]), close: Number(row[4]), volume: Number(row[5]), closeTime: Number(row[6])
   })).filter((candle) =>
     Object.values(candle).every(Number.isFinite) &&
     candle.open > 0 && candle.high > 0 && candle.low > 0 && candle.close > 0 &&
@@ -34,18 +27,12 @@ async function fetchCandles(symbol, interval) {
 
 async function buildSnapshot() {
   const jobs = SYMBOLS.flatMap((symbol) =>
-    TIMEFRAMES.map(async (timeframe) => ({
-      symbol,
-      timeframe,
-      candles: await fetchCandles(symbol, timeframe)
-    }))
+    TIMEFRAMES.map(async (timeframe) => ({ symbol, timeframe, candles: await fetchCandles(symbol, timeframe) }))
   );
   const results = await Promise.all(jobs);
   const grouped = {};
   for (const item of results) {
-    if (item.candles.length < 55) {
-      throw new Error("Insufficient closed candles for " + item.symbol + " " + item.timeframe);
-    }
+    if (item.candles.length < 55) throw new Error("Insufficient closed candles for " + item.symbol + " " + item.timeframe);
     grouped[item.symbol] ??= {};
     grouped[item.symbol][item.timeframe] = {
       indicators: calculateIndicators(item.candles),
@@ -59,7 +46,6 @@ async function buildSnapshot() {
     const fifteen = frames["15m"];
     const oneHour = frames["1h"];
     const fourHour = frames["4h"];
-    const price = five.indicators.price;
     const trend = (frame) => {
       const { ema20, ema50 } = frame.indicators;
       if (ema20 === null || ema50 === null) return "UNKNOWN";
@@ -67,8 +53,7 @@ async function buildSnapshot() {
     };
     return {
       symbol,
-      price,
-      change24hApprox: null,
+      price: five.indicators.price,
       trend1h: trend(oneHour),
       trend4h: trend(fourHour),
       indicators: fifteen.indicators,
@@ -81,9 +66,8 @@ async function buildSnapshot() {
       }
     };
   });
-
   return {
-    source: "Binance USDⓈ-M public market data",
+    source: "Binance USDⓈ-M public market data (closed candles)",
     fetchedAt: new Date().toISOString(),
     symbols: markets,
     safety: { mode: "PAPER_ONLY", privateAccountData: false, realOrdersEnabled: false }
