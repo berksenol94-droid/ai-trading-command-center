@@ -28,9 +28,9 @@ app.use("/api/ai", (req, res, next) => {
 });
 
 app.get("/api/health", (_req, res) => {
-  res.json({
+  res.status(200).json({
     status: "ok",
-    mode: "PAPER_ONLY",
+    mode: "ANALYSIS_ONLY",
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
     timestamp: new Date().toISOString()
   });
@@ -73,6 +73,18 @@ if (process.env.NODE_ENV === "production") {
   app.get("*splat", (_req, res) => res.sendFile(path.join(dist, "index.html")));
 }
 
-app.listen(port, () => {
-  console.log("AI Trading Command Center API listening on port " + port);
+const server = app.listen(port, "0.0.0.0", () => {
+  console.log("AI Trading Command Center listening on port " + port);
 });
+
+for (const signal of ["SIGTERM", "SIGINT"]) {
+  process.on(signal, () => {
+    console.log(signal + " received; closing HTTP server.");
+    server.close((error) => {
+      if (error) {
+        console.error("Graceful shutdown failed:", error);
+        process.exitCode = 1;
+      }
+    });
+  });
+}
