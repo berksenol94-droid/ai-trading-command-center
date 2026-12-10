@@ -8,11 +8,12 @@
     "server": "node server/index.js",
     "client": "vite --host 0.0.0.0",
     "build": "vite build",
-    "start": "NODE_ENV=production node server/index.js",
+    "start": "node server/index.js",
     "test": "node --test"
   },
   "dependencies": {
     "@google/genai": "^1.19.0",
+    "dotenv": "^16.6.1",
     "express": "^5.1.0",
     "helmet": "^8.1.0",
     "react": "^19.1.0",
