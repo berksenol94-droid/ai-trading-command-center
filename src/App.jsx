@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { calculateIndicators } from "../server/indicators.js";
 
 const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
 const currency = (value, digits = 2) =>
@@ -31,14 +32,48 @@ function App() {
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState("");
 
-  const loadMarket = useCallback(async (force = false) => {
+  const loadMarket = useCallback(async () => {
     setRefreshing(true);
     try {
-      const response = await fetch("/api/market" + (force ? "?refresh=1" : ""));
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || "Piyasa verisi alınamadı.");
-      setSnapshot(data); setError("");
-    } catch (err) { setError(err.message || "Bağlantı hatası."); }
+      const timeframes = ["5m", "15m", "1h", "4h"];
+      const symbols = await Promise.all(SYMBOLS.map(async (symbol) => {
+        const frames = await Promise.all(timeframes.map(async (interval) => {
+          const url = new URL("https://fapi.binance.com/fapi/v1/klines");
+          url.searchParams.set("symbol", symbol);
+          url.searchParams.set("interval", interval);
+          url.searchParams.set("limit", "160");
+          const response = await fetch(url);
+          if (!response.ok) throw new Error("Binance " + symbol + " " + interval + " HTTP " + response.status);
+          const rows = await response.json();
+          if (!Array.isArray(rows)) throw new Error("Binance mum verisi beklenen formatta değil.");
+          const now = Date.now();
+          const candles = rows.map((row) => ({
+            openTime: Number(row[0]), open: Number(row[1]), high: Number(row[2]),
+            low: Number(row[3]), close: Number(row[4]), volume: Number(row[5]), closeTime: Number(row[6])
+          })).filter((c) => Object.values(c).every(Number.isFinite) && c.open > 0 && c.high >= c.low && c.close > 0 && c.closeTime < now);
+          if (candles.length < 55) throw new Error("Yetersiz kapanmış mum: " + symbol + " " + interval);
+          return [interval, { indicators: calculateIndicators(candles), candles: candles.slice(-60) }];
+        }));
+        const framesByTime = Object.fromEntries(frames);
+        const trend = (frame) => frame.ema20 == null || frame.ema50 == null ? "UNKNOWN" : frame.ema20 > frame.ema50 ? "UP" : frame.ema20 < frame.ema50 ? "DOWN" : "FLAT";
+        return {
+          symbol,
+          price: framesByTime["5m"].indicators.price,
+          trend1h: trend(framesByTime["1h"].indicators),
+          trend4h: trend(framesByTime["4h"].indicators),
+          indicators: framesByTime["15m"].indicators,
+          candles: framesByTime["5m"].candles,
+          timeframes: Object.fromEntries(timeframes.map((tf) => [tf, framesByTime[tf].indicators]))
+        };
+      }));
+      setSnapshot({
+        source: "Binance USDⓈ-M public market data (browser connection, closed candles)",
+        fetchedAt: new Date().toISOString(),
+        symbols,
+        safety: { mode: "PAPER_ONLY", privateAccountData: false, realOrdersEnabled: false }
+      });
+      setError("");
+    } catch (err) { setError(err.message || "Binance public veri bağlantısı başarısız."); }
     finally { setLoading(false); setRefreshing(false); }
   }, []);
   const loadHealth = useCallback(async () => {
@@ -55,7 +90,7 @@ function App() {
   const runAnalysis = async () => {
     setAiLoading(true); setAiError(""); setAnalysis(null);
     try {
-      const response = await fetch("/api/ai/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ symbol: selectedSymbol }) });
+      const response = await fetch("/api/ai/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ symbol: selectedSymbol, market: selected }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || "Gemini analizi başarısız.");
       setAnalysis(data);
