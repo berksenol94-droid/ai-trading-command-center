@@ -24,7 +24,7 @@ export function rsi(values, period = 14) {
     averageGain = ((averageGain * (period - 1)) + Math.max(change, 0)) / period;
     averageLoss = ((averageLoss * (period - 1)) + Math.max(-change, 0)) / period;
   }
-  if (averageLoss === 0) return 100;
+  if (averageLoss === 0) return averageGain === 0 ? 50 : 100;
   const result = 100 - (100 / (1 + averageGain / averageLoss));
   return finite(result) ? result : null;
 }
@@ -35,11 +35,7 @@ export function atr(candles, period = 14) {
   for (let i = 1; i < candles.length; i += 1) {
     const candle = candles[i];
     const previousClose = candles[i - 1].close;
-    ranges.push(Math.max(
-      candle.high - candle.low,
-      Math.abs(candle.high - previousClose),
-      Math.abs(candle.low - previousClose)
-    ));
+    ranges.push(Math.max(candle.high - candle.low, Math.abs(candle.high - previousClose), Math.abs(candle.low - previousClose)));
   }
   const tail = ranges.slice(-period);
   const result = tail.reduce((sum, value) => sum + value, 0) / tail.length;
@@ -91,18 +87,11 @@ export function calculateIndicators(candles) {
   const macdValue = macd(closes);
   const levels = supportResistance(candles);
   const values = {
-    price: latest ?? null,
-    ema20,
-    ema50,
-    rsi14: rsi(closes, 14),
-    atr14: atr(candles, 14),
-    macd: macdValue?.line ?? null,
-    vwap24: vwap(candles, 24),
-    support: levels.support,
-    resistance: levels.resistance
+    price: latest ?? null, ema20, ema50, rsi14: rsi(closes, 14),
+    atr14: atr(candles, 14), macd: macdValue?.line ?? null,
+    vwap24: vwap(candles, 24), support: levels.support, resistance: levels.resistance
   };
   return Object.fromEntries(Object.entries(values).map(([key, value]) => [
-    key,
-    typeof value === "number" && finite(value) ? value : null
+    key, typeof value === "number" && finite(value) ? value : null
   ]));
 }
