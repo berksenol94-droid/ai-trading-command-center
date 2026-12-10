@@ -1,5 +1,3 @@
-import { getMarketSnapshot } from "../server/market.js";
-
 const allowedSymbols = new Set(["BTCUSDT", "ETHUSDT", "SOLUSDT"]);
 const aiRequestTimes = new Map();
 
@@ -93,15 +91,10 @@ export default {
     }
 
     if (url.pathname === "/api/market" && request.method === "GET") {
-      try {
-        const snapshot = await getMarketSnapshot({ force: url.searchParams.get("refresh") === "1" });
-        return json(snapshot);
-      } catch (error) {
-        return json({
-          error: "MARKET_DATA_UNAVAILABLE",
-          message: error.message || "Binance public piyasa verisi alınamadı."
-        }, 502);
-      }
+      return json({
+        error: "BROWSER_MARKET_DATA",
+        message: "Piyasa verileri güvenlik ve erişim nedeniyle tarayıcıdan Binance public API ile alınır."
+      }, 410);
     }
 
     if (url.pathname === "/api/ai/analyze" && request.method === "POST") {
@@ -114,9 +107,10 @@ export default {
       const symbol = String(body?.symbol || "").toUpperCase();
       if (!allowedSymbols.has(symbol)) return json({ error: "UNSUPPORTED_SYMBOL" }, 400);
       try {
-        const snapshot = await getMarketSnapshot();
-        const market = snapshot.symbols.find((item) => item.symbol === symbol);
-        if (!market) return json({ error: "MARKET_NOT_FOUND" }, 404);
+        const market = body?.market;
+        if (!market || market.symbol !== symbol || !Number.isFinite(market.price) || !market.timeframes || typeof market.timeframes !== "object") {
+          return json({ error: "INVALID_MARKET_SNAPSHOT", message: "Geçerli public piyasa verisi gönderilmedi." }, 400);
+        }
         return json(await analyzeWithGemini(market, env));
       } catch (error) {
         return json({
