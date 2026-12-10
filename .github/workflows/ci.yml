@@ -7,19 +7,28 @@ on:
     branches: [main]
 
 jobs:
-  secret-scan:
+  verify:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install
+      - name: Run unit tests
+        run: npm test
+      - name: Build dashboard
+        run: npm run build
       - name: Reject committed local secret files
         run: |
-          if git ls-files | grep -E '(^|/)\.env($|\.)' | grep -v '^\.env\.example$'; then
+          if git ls-files | grep -E '(^|/)\\.env($|\\.)' | grep -v '^\\.env\\.example$'; then
             echo "Possible environment secret file is tracked."
             exit 1
           fi
-      - name: Check for common credential patterns
+      - name: Check common credential patterns
         run: |
-          if grep -RInE '(AIza[0-9A-Za-z_-]{30,}|sk-[A-Za-z0-9_-]{20,}|SECRET_KEY\s*=|API_SECRET\s*=)'              --exclude-dir=.git --exclude='*.lock' .; then
+          if grep -RInE '(AIza[0-9A-Za-z_-]{30,}|sk-[A-Za-z0-9_-]{20,}|SECRET_KEY[[:space:]]*=|API_SECRET[[:space:]]*=)' --exclude-dir=.git --exclude-dir=node_modules --exclude='*.lock' .; then
             echo "Potential credential pattern found. Review before merging."
             exit 1
           fi
