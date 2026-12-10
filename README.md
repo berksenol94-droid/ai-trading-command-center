@@ -1,33 +1,70 @@
 # AI Trading Command Center
 
-A safety-first cryptocurrency market analysis and paper-trading dashboard.
+A safety-first cryptocurrency market analysis dashboard with Gemini-assisted commentary.
 
-## Project status
+## Current release: 0.1.0
 
-This repository is the initial application scaffold. It is **not production-ready** and does not submit real exchange orders.
+The first application slice includes:
+- React dashboard for BTCUSDT, ETHUSDT and SOLUSDT.
+- Binance USDⓈ-M public REST market data only.
+- Closed-candle analysis on 5m, 15m, 1h and 4h timeframes.
+- EMA 20/50, RSI 14, MACD, ATR 14, VWAP and pivot reference levels.
+- Server-side Gemini market commentary using the Interactions API.
+- Responsive dark dashboard and indicator unit tests.
 
-## Safety boundaries
+## Important safety boundaries
 
-- Public Binance market data only.
-- No private Binance account endpoints.
-- No real order placement or withdrawals.
-- Gemini API keys must be stored as server-side environment secrets and must never be committed.
-- AI output is advisory; deterministic validation and risk limits must run locally before any simulated trade.
-- Stale, invalid, incomplete, or inconsistent market data must block new simulated entries.
+- Paper / analysis mode only. Real order execution is not implemented.
+- No Binance private account endpoints, signatures, API secrets, transfers or withdrawals.
+- The app does not need a Binance API key.
+- Gemini receives only public market-derived data, never private account data.
+- AI commentary is not a trade authorization and must never be treated as a calibrated probability.
+- Stale, incomplete or invalid candles are rejected.
+- This is an early development release, not production-ready software and not evidence of profitability.
 
-## Planned capabilities
+## Requirements
 
-- BTCUSDT, ETHUSDT, SOLUSDT market monitoring.
-- 5m, 15m, 1h and 4h candles.
-- EMA, RSI, MACD, ATR, ADX and VWAP indicators.
-- Support/resistance zones from confirmed swing pivots and volatility-aware clustering.
-- Gemini-assisted structured market commentary.
-- Independent paper-trading engine with entry, stop, targets, fees and slippage.
-- Position history, PnL, drawdown and audit log.
-- Unit tests and health checks.
+- Node.js 20 or newer.
+- A Gemini API key from Google AI Studio for the AI commentary feature. Market data and technical indicators work without it.
 
-## Development
+## Run locally
 
-See `docs/ARCHITECTURE.md` and `docs/SAFETY.md` for implementation boundaries.
+1. Clone this private repository.
+2. Install packages with: **npm install**
+3. Copy .env.example to .env.
+4. Add your Gemini API key to .env on your own computer. Never paste it into source code or GitHub.
+5. Start the app with: **npm run dev**
+6. Open http://localhost:5173.
 
-Never add API keys, exchange secrets, account identifiers, or personal data to this repository.
+The Vite development server proxies /api requests to the Node API on port 3000.
+
+## Validate
+
+- **npm test**
+- **npm run build**
+
+## Environment
+
+| Name | Purpose |
+| --- | --- |
+| GEMINI_API_KEY | Server-only Google AI Studio key |
+| GEMINI_MODEL | Gemini model identifier; default is gemini-3.8-flash |
+| PORT | API server port, default 3000 |
+
+## Project structure
+
+- src/ — React user interface.
+- server/ — Express API, Binance public market data and indicators.
+- docs/ARCHITECTURE.md — data flow and component boundaries.
+- docs/SAFETY.md — trading safety policy.
+- docs/AI_CONTRACT.md — AI input and output contract.
+
+## Roadmap
+
+1. Paper-trading ledger with deterministic sizing, fees and slippage.
+2. Stop / target simulation and daily risk limits.
+3. Persistent audit history and replayable market snapshots.
+4. Better market-structure and signal validation.
+5. Deployment hardening, monitoring and expanded tests.
+
+Never add API keys, exchange secrets, account identifiers or personal data to this repository.
