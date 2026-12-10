@@ -1,0 +1,12 @@
+{
+  "$schema": "https://www.schemastore.org/wrangler.json",
+  "name": "ai-trading-command-center",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-12-11",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+  "workers_dev": true
+}
