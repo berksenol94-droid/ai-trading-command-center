@@ -41,12 +41,10 @@ function App() {
     } catch (err) { setError(err.message || "Bağlantı hatası."); }
     finally { setLoading(false); setRefreshing(false); }
   }, []);
-
   const loadHealth = useCallback(async () => {
     try { const response = await fetch("/api/health"); if (response.ok) setHealth(await response.json()); }
     catch { setHealth(null); }
   }, []);
-
   useEffect(() => {
     loadMarket(); loadHealth();
     const timer = window.setInterval(() => { loadMarket(); loadHealth(); }, 30000);
@@ -67,9 +65,9 @@ function App() {
   const updatedAt = snapshot?.fetchedAt ? new Intl.DateTimeFormat("tr-TR", { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date(snapshot.fetchedAt)) : "—";
 
   return <main className="app-shell">
-    <header className="topbar"><div className="brand"><div className="brand-mark">A</div><div><div className="brand-name">TRADING COMMAND CENTER</div><div className="brand-subtitle">AI destekli piyasa analizi</div></div></div><div className="top-status"><span className="status-pill"><i className="pulse-dot" /> PUBLIC MARKET DATA</span><span className="status-pill paper-pill">PAPER MODE · REAL ORDERS OFF</span></div></header>
+    <header className="topbar"><div className="brand"><div className="brand-mark">A</div><div><div className="brand-name">TRADING COMMAND CENTER</div><div className="brand-subtitle">AI destekli piyasa analizi</div></div></div><div className="top-status"><span className="status-pill"><i className="pulse-dot" /> PUBLIC MARKET DATA</span><span className="status-pill paper-pill">ANALYSIS ONLY · LIVE OFF</span></div></header>
     <section className="hero"><div><div className="eyebrow">MARKET OVERVIEW / USDⓈ-M FUTURES</div><h1>Piyasa Komuta Merkezi</h1><p>Kapanmış mumlardan oluşan public piyasa verisini izle, teknik görünümü incele ve Gemini’den bağımsız piyasa yorumu al.</p></div><div className="hero-actions"><div className="updated">Son veri alımı <strong>{updatedAt}</strong></div><button className="secondary-button" onClick={() => loadMarket(true)} disabled={refreshing}>{refreshing ? "Yenileniyor…" : "↻ Veriyi yenile"}</button></div></section>
-    <section className="safety-strip"><div className="safety-icon">✓</div><div><strong>Güvenli test modu</strong><span>Binance hesabına bağlanmaz. Emir, para transferi veya çekim yapmaz. Bütün analizler public piyasa verisiyle sınırlıdır.</span></div></section>
+    <section className="safety-strip"><div className="safety-icon">✓</div><div><strong>Güvenli test modu</strong><span>Binance hesabına bağlanmaz. Emir, para transferi veya çekim yapmaz. Bütün analizler public piyasa verisiyle sınırlıdır. Kâğıt işlem simülatörü henüz eklenmedi.</span></div></section>
     {error && <div className="alert error-alert"><strong>Veri bağlantısı kurulamadı:</strong> {error}</div>}
     <section className="section-block"><div className="section-heading"><div><div className="eyebrow">WATCHLIST</div><h2>Takip edilen piyasalar</h2></div><span className="muted">{snapshot?.source || "Binance public API"}</span></div><div className="market-grid">{SYMBOLS.map((symbol) => {
       const item = snapshot?.symbols?.find((entry) => entry.symbol === symbol); const active = selectedSymbol === symbol;
@@ -96,7 +94,7 @@ function App() {
       {aiError && <div className="alert error-alert">{aiError}</div>}
       {analysis && <div className="analysis-result"><div className="analysis-meta">MODEL: {analysis.model} <span>·</span> {new Date(analysis.generatedAt).toLocaleString("tr-TR")}</div><div className="analysis-text">{analysis.commentary}</div><div className="analysis-footnote">Bu çıktı yalnızca piyasa yorumu niteliğindedir. Otomatik veya gerçek emir yetkisi yoktur.</div></div>}
     </section>
-    <footer className="footer"><span>AI TRADING COMMAND CENTER <b>v0.1.0</b></span><span>Public market data · Simulation-first · No live execution</span></footer>
+    <footer className="footer"><span>AI TRADING COMMAND CENTER <b>v0.1.0</b></span><span>Market analysis only · No live execution</span></footer>
   </main>;
 }
 export default App;
