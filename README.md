@@ -14,7 +14,8 @@ The first application slice includes:
 
 ## Important safety boundaries
 
-- Paper / analysis mode only. Real order execution is not implemented.
+- Analysis-only mode. A paper-trading simulator is planned but is not included in this first release.
+- Real order execution is not implemented.
 - No Binance private account endpoints, signatures, API secrets, transfers or withdrawals.
 - The app does not need a Binance API key.
 - Gemini receives only public market-derived data, never private account data.
@@ -24,7 +25,7 @@ The first application slice includes:
 
 ## Requirements
 
-- Node.js 20 or newer.
+- Node.js 20.19 or newer (or a supported Node 22 release).
 - A Gemini API key from Google AI Studio for the AI commentary feature. Market data and technical indicators work without it.
 
 ## Run locally
@@ -63,7 +64,7 @@ The Vite development server proxies /api requests to the Node API on port 3000.
 
 1. Paper-trading ledger with deterministic sizing, fees and slippage.
 2. Stop / target simulation and daily risk limits.
-3. Persistent audit history and replayable market snapshots.
+3. Position history, PnL, drawdown, audit history and replayable market snapshots.
 4. Better market-structure and signal validation.
 5. Deployment hardening, monitoring and expanded tests.
 
