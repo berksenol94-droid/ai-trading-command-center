@@ -119,10 +119,12 @@ export const DERIVATIVE_FILTER_DEFAULTS = Object.freeze({
  */
 export function evaluateMarketWithDerivatives(market, context, overrides = {}) {
   const base = evaluateMarket(market);
-  if (base.decision === "WAIT") return { ...base, derivativesContext: context || null };
+  if (base.decision === "WAIT") return { ...base, technicalDecision: base.decision, technicalScore: base.score, derivativesContext: context || null };
   if (!context?.available) {
     return {
       ...base,
+      technicalDecision: base.decision,
+      technicalScore: base.score,
       decision: "WAIT",
       tradePlan: null,
       status: "DERIVATIVES_DATA_INCOMPLETE",
@@ -154,6 +156,8 @@ export function evaluateMarketWithDerivatives(market, context, overrides = {}) {
   if (blockReason) {
     return {
       ...base,
+      technicalDecision: base.decision,
+      technicalScore: base.score,
       decision: "WAIT",
       score: base.score,
       tradePlan: null,
@@ -166,6 +170,8 @@ export function evaluateMarketWithDerivatives(market, context, overrides = {}) {
 
   return {
     ...base,
+    technicalDecision: base.decision,
+    technicalScore: base.score,
     status: "DERIVATIVES_CONFIRMED_PAPER_SIGNAL",
     reasons: [...reasons, crowding.longCrowded ? "Long tarafı kalabalık." : crowding.shortCrowded ? "Short tarafı kalabalık." : "Aşırı tek taraflı pozisyon kalabalığı tespit edilmedi."],
     derivativesContext: { ...context, crowding }
