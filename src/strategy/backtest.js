@@ -1,5 +1,6 @@
 import { calculateIndicators } from "../../server/indicators.js";
 import { evaluateMarket } from "./scanner.js";
+import { getDerivativesContextAt } from "./derivativesIntelligence.js";
 
 export const BACKTEST_DEFAULTS = Object.freeze({
   startingBalance: 100,
@@ -169,7 +170,8 @@ export function runBacktest({
   startTime,
   endTime,
   settings: overrides = {},
-  evaluator = evaluateMarket
+  evaluator = evaluateMarket,
+  derivativesBySymbol = null
 }) {
   const settings = { ...BACKTEST_DEFAULTS, ...overrides };
   if (!(settings.startingBalance > 0) || !(settings.riskPerTrade > 0) ||
@@ -208,6 +210,14 @@ export function runBacktest({
   const trades = [];
   const pending = {};
   const perSymbol = Object.fromEntries(symbols.map((symbol) => [symbol, { trades: 0, wins: 0, netPnl: 0 }]));
+  const signalDiagnostics = {
+    evaluatedCandles: 0,
+    technicalCandidates: 0,
+    derivativesConfirmed: 0,
+    derivativesFiltered: 0,
+    derivativesDataIncomplete: 0,
+    otherWaits: 0
+  };
   let lastMarks = {};
 
   function applyExit(position, qty, rawPrice, reason, candleTime) {
@@ -292,6 +302,12 @@ export function runBacktest({
       estimatedCashRisk: round(riskPerUnit * qty, 6),
       netRewardRisk: round(netRR, 3), signalScore: finite(signal.score) ? signal.score : null,
       signalReasons: Array.isArray(signal.reasons) ? signal.reasons.slice(0, 8) : [],
+      derivativesContext: signal.derivativesContext ? {
+        oiChangePct6h: signal.derivativesContext.oiChangePct6h,
+        takerBuySellRatio: signal.derivativesContext.takerBuySellRatio,
+        globalLongShortRatio: signal.derivativesContext.globalLongShortRatio,
+        fundingRate: signal.derivativesContext.fundingRate
+      } : null,
       netPnl: -entryFee, partialExits: []
     };
     trades.unshift(trade);
@@ -373,7 +389,16 @@ export function runBacktest({
         frames[timeframe] = end > 0 ? series.slice(Math.max(0, end - 160), end) : [];
       }
       const market = marketIndicators(frames, symbol, bars[symbol]);
-      const signal = evaluator(market);
+      const derivatives = derivativesBySymbol?.[symbol]
+        ? getDerivativesContextAt(derivativesBySymbol[symbol], time)
+        : null;
+      const signal = evaluator(market, derivatives);
+      signalDiagnostics.evaluatedCandles += 1;
+      if (["LONG", "SHORT"].includes(signal?.decision)) signalDiagnostics.technicalCandidates += 1;
+      if (signal?.status === "DERIVATIVES_CONFIRMED_PAPER_SIGNAL") signalDiagnostics.derivativesConfirmed += 1;
+      else if (signal?.status === "DERIVATIVES_FILTERED") signalDiagnostics.derivativesFiltered += 1;
+      else if (signal?.status === "DERIVATIVES_DATA_INCOMPLETE") signalDiagnostics.derivativesDataIncomplete += 1;
+      else if (signal?.decision === "WAIT") signalDiagnostics.otherWaits += 1;
       if (["LONG", "SHORT"].includes(signal?.decision) && signal.tradePlan) pending[symbol] = signal;
     }
   }
@@ -405,7 +430,14 @@ export function runBacktest({
       slippageRate: settings.slippageRate,
       minNetRewardRisk: settings.minNetRewardRisk
     },
-    metrics: stats,
+    metrics: { ...stats, signalDiagnostics },
+    signalModel: derivativesBySymbol ? "TECHNICAL_PLUS_DERIVATIVES_FILTER" : "TECHNICAL_BASELINE",
+    derivativesData: derivativesBySymbol ? Object.fromEntries(symbols.map((symbol) => [symbol, {
+      openInterestRows: derivativesBySymbol[symbol]?.openInterest?.length || 0,
+      takerFlowRows: derivativesBySymbol[symbol]?.takerFlow?.length || 0,
+      globalLongShortRows: derivativesBySymbol[symbol]?.globalLongShort?.length || 0,
+      fundingRows: derivativesBySymbol[symbol]?.funding?.length || 0
+    }])) : null,
     trades: trades.filter((trade) => trade.status === "CLOSED").sort((a, b) => b.openedAt - a.openedAt)
   };
 }
