@@ -394,7 +394,7 @@ export function runBacktest({
         : null;
       const signal = evaluator(market, derivatives);
       signalDiagnostics.evaluatedCandles += 1;
-      if (["LONG", "SHORT"].includes(signal?.decision)) signalDiagnostics.technicalCandidates += 1;
+      if (["LONG", "SHORT"].includes(signal?.technicalDecision ?? signal?.decision)) signalDiagnostics.technicalCandidates += 1;
       if (signal?.status === "DERIVATIVES_CONFIRMED_PAPER_SIGNAL") signalDiagnostics.derivativesConfirmed += 1;
       else if (signal?.status === "DERIVATIVES_FILTERED") signalDiagnostics.derivativesFiltered += 1;
       else if (signal?.status === "DERIVATIVES_DATA_INCOMPLETE") signalDiagnostics.derivativesDataIncomplete += 1;
