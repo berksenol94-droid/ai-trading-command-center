@@ -2,7 +2,7 @@
 
 A safety-first cryptocurrency market analysis dashboard with Gemini-assisted commentary.
 
-## Current release: 0.3.0
+## Current release: 0.3.1
 
 The first application slice includes:
 - React dashboard for BTCUSDT, ETHUSDT and SOLUSDT.
@@ -19,7 +19,9 @@ The first application slice includes:
 
 - The dashboard includes a **Run 30-day simulation** control. It fetches approximately 45 days of 5m public candles from the user's browser: 15 days are reserved for indicator warm-up and the final 30 days are evaluated.
 - Signals are computed using completed candles; simulated entries occur at the following 5m candle open to avoid same-candle lookahead.
-- The simulation applies 0.5% risk per trade, 1.5% daily loss lock, 3x portfolio exposure ceiling, 0.04% fee per fill, 0.02% slippage per fill, a minimum 2.0 net reward/risk filter, and stop-first handling when stop and target are both touched.
+- The simulation applies 0.5% risk per trade (sized after estimated entry/stop slippage and round-trip fees), 1.5% daily loss lock, 3x portfolio exposure ceiling, 0.04% fee per fill, 0.02% slippage per fill, and a minimum 2.0 net reward/risk filter.
+- If a candle opens beyond a stop level, the backtest models the worse opening price plus adverse slippage. If stop and target are both touched within one candle, stop-first handling is used.
+- Results include breakdowns by symbol, LONG/SHORT direction, exit reason, and absolute signal-score band. These diagnostics help identify weak signal groups rather than optimize against one short sample.
 - The GitHub-hosted data run was blocked by Binance HTTP 451 for the runner's region; no historical performance result is claimed until the browser-side test completes using data access available to the user.
 
 ## Important safety boundaries
