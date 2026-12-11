@@ -1,0 +1,85 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { aggregateCandles, runBacktest, FIVE_MINUTES } from "./backtest.js";
+
+function candle(index, overrides = {}) {
+  const openTime = index * FIVE_MINUTES;
+  const open = 100;
+  return {
+    openTime, open,
+    high: 100.4, low: 99.6, close: 100,
+    volume: 10, closeTime: openTime + FIVE_MINUTES - 1,
+    ...overrides
+  };
+}
+function longEvaluator(market) {
+  const entry = market.price;
+  return {
+    symbol: market.symbol,
+    decision: "LONG",
+    tradePlan: { entry, stop: entry - 1, target1: entry + 1.5, target2: entry + 2.5 }
+  };
+}
+
+test("15m aggregation excludes incomplete and non-contiguous groups", () => {
+  const candles = [
+    candle(0), candle(1), candle(2),
+    candle(3), candle(5)
+  ];
+  const result = aggregateCandles(candles, 15);
+  assert.equal(result.length, 1);
+  assert.equal(result[0].openTime, 0);
+  assert.equal(result[0].close, 100);
+  assert.equal(result[0].volume, 30);
+});
+
+test("entries are filled at the next candle open, not the signal candle close", () => {
+  const candles = [
+    candle(0),
+    candle(1, { close: 100.2 }),
+    candle(2, { open: 101, high: 102.8, low: 100.5, close: 102.5 }),
+    candle(3, { open: 103, high: 103.2, low: 102.8, close: 103 })
+  ];
+  const result = runBacktest({
+    candlesBySymbol: { BTCUSDT: candles },
+    startTime: candles[1].closeTime,
+    endTime: candles[3].closeTime,
+    evaluator: longEvaluator
+  });
+  assert.ok(result.trades.length >= 1);
+  assert.equal(result.trades[0].openedAt, candles[2].openTime);
+  assert.ok(result.trades[0].entryPrice > candles[2].open);
+  assert.equal(result.trades[0].exitReason, "TAKE_PROFIT_2");
+});
+
+test("stop is assumed first when stop and target occur in the same candle", () => {
+  const candles = [
+    candle(0),
+    candle(1),
+    candle(2, { open: 100, high: 103, low: 98, close: 101 })
+  ];
+  const result = runBacktest({
+    candlesBySymbol: { BTCUSDT: candles },
+    startTime: candles[1].closeTime,
+    endTime: candles[2].closeTime,
+    evaluator: longEvaluator
+  });
+  assert.equal(result.trades.length, 1);
+  assert.equal(result.trades[0].exitReason, "STOP_LOSS");
+  assert.ok(result.metrics.estimatedFees > 0);
+  assert.ok(result.metrics.estimatedSlippage > 0);
+});
+
+test("backtest rejects invalid settings and insufficient common candles", () => {
+  assert.throws(() => runBacktest({
+    candlesBySymbol: { BTCUSDT: [candle(0)] },
+    startTime: 0,
+    endTime: FIVE_MINUTES,
+    settings: { startingBalance: 0 }
+  }), /risk settings/);
+  assert.throws(() => runBacktest({
+    candlesBySymbol: { BTCUSDT: [candle(0)] },
+    startTime: 0,
+    endTime: FIVE_MINUTES
+  }), /mum sayısı yetersiz/);
+});
