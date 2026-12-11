@@ -281,9 +281,16 @@ export function runBacktest({
     if (!(riskPerUnit > 0) || netRR < settings.minNetRewardRisk) return;
 
     const usedNotional = positions.reduce((sum, position) => sum + position.remainingQty * (lastMarks[position.symbol] || position.entry), 0);
-    const availableNotional = Math.max(0, equity * settings.maxLeverage - usedNotional);
+    const fixedLeverageMode = settings.positionSizingMode === "FIXED_PER_POSITION_LEVERAGE";
+    // In fixed-leverage comparison mode, each position targets equity × targetLeverage.
+    // The cap is applied per position; up to maxOpenPositions may be open concurrently.
+    const portfolioExposureCap = equity * settings.maxLeverage * settings.maxOpenPositions;
+    const availableNotional = Math.max(0, portfolioExposureCap - usedNotional);
     const riskQty = riskBudget / riskPerUnit;
-    const qty = Math.min(riskQty, availableNotional / entryFill);
+    const desiredNotional = fixedLeverageMode
+      ? equity * settings.targetLeverage
+      : riskQty * entryFill;
+    const qty = Math.min(desiredNotional / entryFill, availableNotional / entryFill);
     if (!(qty > 0) || !finite(qty)) return;
     const notional = entryFill * qty;
     const entryFee = notional * settings.feeRate;
@@ -300,6 +307,8 @@ export function runBacktest({
       stop: round(plan.stop, 8), target1: round(plan.target1, 8), target2: round(plan.target2, 8),
       riskBudget: round(riskBudget, 4), entryFee: round(entryFee, 6),
       estimatedCashRisk: round(riskPerUnit * qty, 6),
+      estimatedRiskPctOfEquity: round((riskPerUnit * qty / equity) * 100, 3),
+      sizingMode: fixedLeverageMode ? "FIXED_PER_POSITION_LEVERAGE" : "RISK_BUDGET",
       netRewardRisk: round(netRR, 3), signalScore: finite(signal.score) ? signal.score : null,
       signalReasons: Array.isArray(signal.reasons) ? signal.reasons.slice(0, 8) : [],
       derivativesContext: signal.derivativesContext ? {
@@ -426,6 +435,8 @@ export function runBacktest({
       riskPerTrade: settings.riskPerTrade,
       dailyLossLimit: settings.dailyLossLimit,
       maxLeverage: settings.maxLeverage,
+      positionSizingMode: settings.positionSizingMode || "RISK_BUDGET",
+      targetLeverage: settings.targetLeverage || null,
       feeRate: settings.feeRate,
       slippageRate: settings.slippageRate,
       minNetRewardRisk: settings.minNetRewardRisk
