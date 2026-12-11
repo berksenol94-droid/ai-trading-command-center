@@ -1,3 +1,5 @@
+import { loadMarketIntelligence } from "./marketIntelligence.js";
+
 const allowedSymbols = new Set(["BTCUSDT", "ETHUSDT", "SOLUSDT"]);
 const aiRequestTimes = new Map();
 
@@ -35,7 +37,8 @@ async function analyzeWithGemini(market, env) {
     price: market.price,
     trend1h: market.trend1h,
     trend4h: market.trend4h,
-    indicators: market.timeframes
+    indicators: market.timeframes,
+    marketIntelligence: market.marketIntelligence || null
   };
   const prompt = [
     "Sen temkinli bir kripto piyasa analistisin. Bu yalnızca eğitim amaçlı analiz ve kâğıt işlem panelidir.",
@@ -92,9 +95,33 @@ export default {
         status: "ok",
         mode: "ANALYSIS_ONLY",
         geminiConfigured: Boolean(env.GEMINI_API_KEY),
+        marketProviders: {
+          coingeckoConfigured: Boolean(env.COINGECKO_DEMO_API_KEY),
+          coinmarketcapConfigured: Boolean(env.COINMARKETCAP_API_KEY),
+          cryptoComPublicData: true
+        },
         hosting: "CLOUDFLARE_WORKERS_FREE",
         timestamp: new Date().toISOString()
       });
+    }
+
+    if (url.pathname === "/api/intelligence" && request.method === "GET") {
+      try {
+        const snapshot = await loadMarketIntelligence(env);
+        return new Response(JSON.stringify(snapshot), {
+          status: 200,
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "private, max-age=15",
+            "x-content-type-options": "nosniff"
+          }
+        });
+      } catch (error) {
+        return json({
+          error: "MARKET_INTELLIGENCE_UNAVAILABLE",
+          message: error.message || "Public market intelligence could not be loaded."
+        }, 502);
+      }
     }
 
     if (url.pathname === "/api/market" && request.method === "GET") {
@@ -117,6 +144,11 @@ export default {
         const market = body?.market;
         if (!market || market.symbol !== symbol || !Number.isFinite(market.price) || !market.timeframes || typeof market.timeframes !== "object") {
           return json({ error: "INVALID_MARKET_SNAPSHOT", message: "Geçerli public piyasa verisi gönderilmedi." }, 400);
+        }
+        const marketIntelligence = body?.marketIntelligence;
+        if (marketIntelligence && typeof marketIntelligence === "object" &&
+            JSON.stringify(marketIntelligence).length <= 12000) {
+          market.marketIntelligence = marketIntelligence;
         }
         return json(await analyzeWithGemini(market, env));
       } catch (error) {
