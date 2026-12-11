@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { calculateIndicators } from "../server/indicators.js";
 import { evaluateMarket } from "./strategy/scanner.js";
+import { analyzeDailyStructure } from "./strategy/dailyStructure.js";
 import { createPaperState, getPaperMetrics, processPaperSnapshot, closePaperPosition } from "./strategy/paperTrading.js";
 import { runBacktest as runHistoricalBacktest, DAY_MS } from "./strategy/backtest.js";
 import { evaluateMarketWithDerivatives, DERIVATIVE_PERIOD_MS } from "./strategy/derivativesIntelligence.js";
@@ -197,6 +198,7 @@ function App() {
   const [backtestError, setBacktestError] = useState("");
   const [backtestResult, setBacktestResult] = useState(null);
   const [derivativesBacktestResult, setDerivativesBacktestResult] = useState(null);
+  const [leverageComparisonResults, setLeverageComparisonResults] = useState(null);
   const [storageReady] = useState(() => {
     try { const key = "__paper_storage_test__"; localStorage.setItem(key, "1"); localStorage.removeItem(key); return true; }
     catch { return false; }
@@ -205,7 +207,7 @@ function App() {
   const loadMarket = useCallback(async () => {
     setRefreshing(true);
     try {
-      const timeframes = ["5m", "15m", "1h", "4h"];
+      const timeframes = ["5m", "15m", "1h", "4h", "1d"];
       const symbols = await Promise.all(SYMBOLS.map(async (symbol) => {
         const [frames, binanceBook] = await Promise.all([
           Promise.all(timeframes.map(async (interval) => {
@@ -237,7 +239,9 @@ function App() {
           indicators: framesByTime["15m"].indicators,
           candles: framesByTime["5m"].candles,
           binanceBook,
-          timeframes: Object.fromEntries(timeframes.map((tf) => [tf, framesByTime[tf].indicators]))
+          dailyAnalysis: analyzeDailyStructure(framesByTime["1d"].candles),
+          dailyCandles: framesByTime["1d"].candles,
+          timeframes: Object.fromEntries(timeframes.filter((tf) => tf !== "1d").map((tf) => [tf, framesByTime[tf].indicators]))
         };
       }));
       const nextSignals = symbols.map((market) => evaluateMarket(market));
@@ -350,10 +354,11 @@ function App() {
   const selectedSignal = radarResults.find((item) => item.symbol === selectedSymbol);
   const paperPrices = Object.fromEntries((snapshot?.symbols || []).map((market) => [market.symbol, market.price]));
   const paperMetrics = getPaperMetrics(paperState, paperPrices);
+  const latestPaperRescan = paperState.events?.find((event) => event.type === "RESCAN") || null;
   const togglePaper = () => setPaperState((previous) => ({ ...previous, enabled: !previous.enabled }));
   const resetPaper = () => { if (window.confirm("Sanal bakiye, açık pozisyonlar ve işlem geçmişi sıfırlansın mı?")) setPaperState(createPaperState()); };
   const executeHistoricalBacktest = async () => {
-    setBacktestLoading(true); setBacktestError(""); setBacktestResult(null); setDerivativesBacktestResult(null);
+    setBacktestLoading(true); setBacktestError(""); setBacktestResult(null); setDerivativesBacktestResult(null); setLeverageComparisonResults(null);
     try {
       const now = Date.now();
       const intervalMs = 5 * 60 * 1000;
@@ -386,6 +391,23 @@ function App() {
         endTime,
         settings: { startingBalance: 100 }
       });
+      const leverageComparison = [3, 5, 10, 20].map((leverage) => {
+        const result = runHistoricalBacktest({
+          candlesBySymbol,
+          startTime: testStart,
+          endTime,
+          settings: { startingBalance: 100, maxLeverage: leverage }
+        });
+        return {
+          leverage,
+          metrics: result.metrics,
+          period: result.period,
+          trades: result.trades.length,
+          averageLeverage: result.trades.length ? result.trades.reduce((sum, trade) => sum + (trade.leverage || 0), 0) / result.trades.length : 0,
+          peakLeverage: result.trades.reduce((peak, trade) => Math.max(peak, trade.leverage || 0), 0)
+        };
+      });
+
       const enhanced = runHistoricalBacktest({
         candlesBySymbol,
         derivativesBySymbol,
@@ -401,6 +423,7 @@ function App() {
         globalLongShort: data.globalLongShort.length,
         funding: data.funding.length
       }]));
+      setLeverageComparisonResults(leverageComparison);
       setBacktestResult({
         ...baseline,
         dataSource: "Binance USDⓈ-M Futures · 5m candles",
@@ -514,16 +537,35 @@ function App() {
     </section>
     {selectedSignal && <section className="panel signal-detail">
       <div className="section-heading"><div><div className="eyebrow">SELECTED STRATEGY OUTPUT</div><h2>{selectedSymbol} · Karar gerekçesi</h2></div><span className={"decision-chip " + decisionClass(selectedSignal.decision)}>{decisionLabel(selectedSignal.decision)}</span></div>
+      {selected?.dailyAnalysis && <div className="signal-reasons"><strong>GÜNLÜK BTC / PİYASA YAPISI · {selected.dailyAnalysis.decision}</strong><div>{selected.dailyAnalysis.reasons.join(" · ")}</div>{selected.dailyAnalysis.metrics && <div>Günlük değişim {percent(selected.dailyAnalysis.metrics.dailyChangePct)} · Tepe-dip aralığı {percent(selected.dailyAnalysis.metrics.highLowRangePct)} · Hacim ortalaması x{currency(selected.dailyAnalysis.metrics.volumeRatio, 2)} · MACD histogram {currency(selected.dailyAnalysis.metrics.macdHistogram, 4)}</div>}<small>{selected.dailyAnalysis.note}</small></div>}
       <div className="signal-reasons">{selectedSignal.reasons.map((reason, index) => <div key={index}>{reason}</div>)}</div>
       <p className="signal-invalidation"><strong>Senaryo geçersizliği:</strong> {selectedSignal.invalidation}</p>
       {selectedSignal.tradePlan && <div className="plan-grid"><Metric label="REFERANS GİRİŞ" value={currency(selectedSignal.tradePlan.entry, 2)} /><Metric label="STOP REFERANSI" value={currency(selectedSignal.tradePlan.stop, 2)} /><Metric label="HEDEF 1" value={currency(selectedSignal.tradePlan.target1, 2)} /><Metric label="HEDEF 2" value={currency(selectedSignal.tradePlan.target2, 2)} /></div>}
     </section>}
     <section className="panel backtest-panel">
       <div className="section-heading"><div><div className="eyebrow">HISTORICAL STRATEGY VALIDATION</div><h2>Tarihsel strateji karşılaştırması</h2></div><span className="decision-chip signal-wait">SADECE SANAL TEST</span></div>
-      <p className="paper-safety-note">İki model de Binance USDⓈ-M geçmiş 5 dakikalık mumlarında çalışır. B modeli ayrıca 2 saatlik OI, funding, taker alım/satım ve genel long/short hesap oranını kullanır. Sinyal kapanmış veride hesaplanır, giriş bir sonraki mumun açılışında simüle edilir. Komisyon, kayma, %0,5 risk, günlük %1,5 zarar kilidi ve 3x portföy tavanı uygulanır. Tarihsel gerçek likidasyon fiyat kümeleri Binance kamuya açık geçmiş API'sinde bulunmadığından bunlar gerçek fiyat seviyeleri gibi sunulmaz.</p>
+      <p className="paper-safety-note">İki model de Binance USDⓈ-M geçmiş 5 dakikalık mumlarında çalışır. B modeli ayrıca 2 saatlik OI, funding, taker alım/satım ve genel long/short hesap oranını kullanır. Sinyal kapanmış veride hesaplanır, giriş bir sonraki mumun açılışında simüle edilir. Komisyon, kayma, %0,5 risk, günlük %1,5 zarar kilidi ve 20x portföy tavanı uygulanır. Tarihsel gerçek likidasyon fiyat kümeleri Binance kamuya açık geçmiş API'sinde bulunmadığından bunlar gerçek fiyat seviyeleri gibi sunulmaz.</p>
       <div className="paper-toolbar"><div><strong>Test aralığı: Binance türev verisinin desteklediği ortak dönem</strong><small>Binance'in 30 günlük türev veri sınırı ve 8 saatlik indikatör/türev ısınması nedeniyle test yaklaşık 29 gün 16 saat sürer. Gerçek emir gönderilmez.</small></div><div className="paper-actions"><button className="primary-button" onClick={executeHistoricalBacktest} disabled={backtestLoading}>{backtestLoading ? "Geçmiş veriler alınıyor ve test ediliyor…" : "İki stratejiyi karşılaştır"}</button></div></div>
       {backtestError && <div className="alert error-alert">{backtestError}</div>}
       {backtestLoading && <div className="notice">BTC, ETH ve SOL için 5 dakikalık mumlar ile 2 saatlik OI, funding, taker ve global long/short geçmişi indiriliyor. İki strateji aynı veri üzerinde karşılaştırılıyor; sekmeyi kapatmayın.</div>}
+      {leverageComparisonResults && <section className="model-comparison-section">
+        <div className="paper-subheading"><strong>Kaldıraç karşılaştırması · Aynı strateji</strong><span>100 USDT başlangıç · Aynı sinyaller, mumlar ve maliyetler</span></div>
+        <div className="table-wrap"><table className="data-table">
+          <thead><tr><th>Kaldıraç tavanı</th><th>Ort. kullanılan</th><th>En yüksek</th><th>Son bakiye</th><th>Net PnL</th><th>İşlem</th><th>Kazanma</th><th>Profit factor</th><th>Maks. düşüş</th></tr></thead>
+          <tbody>{leverageComparisonResults.map((item) => <tr key={item.leverage}>
+            <td><strong>{item.leverage}x</strong></td>
+            <td>{currency(item.averageLeverage, 2)}x</td>
+            <td>{currency(item.peakLeverage, 2)}x</td>
+            <td>{currency(item.metrics.endingBalance, 2)} USDT</td>
+            <td>{(item.metrics.netPnl >= 0 ? "+" : "") + currency(item.metrics.netPnl, 2)} USDT</td>
+            <td>{item.metrics.totalTrades}</td>
+            <td>{currency(item.metrics.winRatePct, 1)}%</td>
+            <td>{currency(item.metrics.profitFactor, 2)}</td>
+            <td>{currency(item.metrics.maxDrawdownPct, 2)}%</td>
+          </tr>)}</tbody>
+        </table></div>
+        <small>Aynı sinyal akışıyla kaldıraç tavanının etkisi ölçülür. Bu simülasyon borsanın gerçek bakım marjı, fonlama ve likidasyon motorunu tam olarak modellemez; sonuçlar canlı performans garantisi değildir.</small>
+      </section>}
       {backtestResult && <>
         <div className="analysis-meta">{backtestResult.dataSource} · {dateLabel(backtestResult.period.start)} – {dateLabel(backtestResult.period.end)} · Her varlıkta {backtestResult.period.candlesPerSymbol.toLocaleString("tr-TR")} ortak mum</div>
         <div className="analysis-meta">2 saatlik geçmiş: {Object.entries(derivativesBacktestResult?.derivativesData || {}).map(([symbol, rows]) => symbol.replace("USDT", "") + " OI " + rows.openInterestRows + " · Taker " + rows.takerFlowRows + " · L/S " + rows.globalLongShortRows + " · Funding " + rows.fundingRows).join(" | ")}</div>
@@ -592,7 +634,7 @@ function App() {
     </section>
     <section className="panel paper-panel">
       <div className="section-heading"><div><div className="eyebrow">SIMULATED EXECUTION ENGINE</div><h2>Paper trading masası</h2></div><span className="decision-chip signal-wait">GERÇEK PARA YOK</span></div>
-      <div className="paper-toolbar"><div><strong>{paperState.enabled ? "OTOMATİK PAPER AÇIK" : "OTOMATİK PAPER KAPALI"}</strong><small>Yalnızca sanal bakiye · 100 USDT başlangıç</small></div><div className="paper-actions"><button className={paperState.enabled ? "secondary-button danger-button" : "primary-button"} onClick={togglePaper} disabled={!storageReady || Boolean(paperStorageError)}>{paperState.enabled ? "Otomatiği durdur" : "Paper otomatiği başlat"}</button><button className="secondary-button" onClick={resetPaper}>Sıfırla</button></div></div>
+      <div className="paper-toolbar"><div><strong>{paperState.enabled ? "OTOMATİK PAPER AÇIK" : "OTOMATİK PAPER KAPALI"}</strong><small>Yalnızca sanal bakiye · 100 USDT başlangıç · en fazla 2 açık pozisyon</small></div><div className="paper-actions"><button className={paperState.enabled ? "secondary-button danger-button" : "primary-button"} onClick={togglePaper} disabled={!storageReady || Boolean(paperStorageError)}>{paperState.enabled ? "Otomatiği durdur" : "Paper otomatiği başlat"}</button><button className="secondary-button" onClick={resetPaper}>Sıfırla</button></div></div>
       {!storageReady && <div className="alert error-alert">Bu tarayıcıda kalıcı yerel depolama kullanılamıyor. Paper otomatik giriş güvenlik için kapalı.</div>}
       {paperStorageError && <div className="alert error-alert">{paperStorageError}</div>}
       <div className="paper-metrics">
@@ -605,15 +647,16 @@ function App() {
         <Metric label="KAPANAN İŞLEM" value={String(paperMetrics.closedTrades)} />
         <Metric label="KAZANMA ORANI" value={currency(paperMetrics.winRate, 1) + "%"} />
       </div>
-      <div className="paper-subheading"><strong>Açık sanal pozisyonlar</strong><span>{paperState.positions.length} / {paperState.settings.maxOpenPositions}</span></div>
+      <div className="paper-subheading"><strong>Açık sanal pozisyonlar</strong><span>{paperState.positions.length} / {Math.min(2, paperState.settings.maxOpenPositions)}</span></div>
       {paperState.positions.length ? <div className="paper-position-list">{paperState.positions.map((position) => {
         const mark = paperPrices[position.symbol] || position.lastPrice;
         const move = (mark - position.entry) * (position.side === "LONG" ? 1 : -1) * position.remainingQty;
         return <div className="paper-position" key={position.id}><div><strong>{position.symbol} · {position.side}</strong><small>{position.target1Done ? "TP1 alındı · stop girişte" : "İlk hedef bekleniyor"}</small></div><div><small>Giriş / Son</small><b>{currency(position.entry, 2)} / {currency(mark, 2)}</b></div><div><small>Kalan miktar</small><b>{currency(position.remainingQty, 5)}</b></div><div><small>Açık PnL</small><b className={move >= 0 ? "positive" : "negative"}>{move >= 0 ? "+" : ""}{currency(move, 3)} USDT</b></div><button className="secondary-button close-position" onClick={() => setPaperState((previous) => closePaperPosition(previous, position.symbol, paperPrices[position.symbol] || position.lastPrice))}>Pozisyonu kapat</button></div>;
       })}</div> : <div className="empty-state paper-empty">Açık sanal pozisyon yok. Otomatik paper motorunu açarsan teyitli sinyallerde sanal işlemler başlar.</div>}
+      {latestPaperRescan && <div className="paper-safety-note"><strong>Sonraki fırsat takibi:</strong> {latestPaperRescan.message} Son çıkış: {latestPaperRescan.exitReason} · {latestPaperRescan.referencePrice ? currency(latestPaperRescan.referencePrice, 2) : "—"} USDT. Yeni giriş, yeni kapanmış mumda tekrar teyit edilir.</div>}
       <div className="paper-subheading"><strong>İşlem günlüğü</strong><span>Son 10 kayıt</span></div>
       {paperState.trades.length ? <div className="paper-table-wrap"><table className="paper-table"><thead><tr><th>Varlık</th><th>Yön</th><th>Giriş</th><th>Çıkış</th><th>Net PnL</th><th>Durum</th></tr></thead><tbody>{paperState.trades.slice(0,10).map((trade) => <tr key={trade.id}><td>{trade.symbol}</td><td>{trade.side}</td><td>{currency(trade.entryPrice,2)}</td><td>{trade.exitPrice ? currency(trade.exitPrice,2) : "—"}</td><td className={trade.netPnl >= 0 ? "positive" : "negative"}>{trade.netPnl >= 0 ? "+" : ""}{currency(trade.netPnl,3)}</td><td>{trade.status === "OPEN" ? "Açık" : trade.exitReason || "Kapalı"}</td></tr>)}</tbody></table></div> : <div className="empty-state paper-empty">Henüz paper işlem kaydı yok.</div>}
-      <div className="paper-safety-note">Risk varsayılanları: işlem başına %0,5 özkaynak riski · günlük %1,5 kayıp kilidi · en fazla 3x simülasyon kaldıraç · giriş/çıkış komisyonu ve kayma varsayımı. Bu motor yalnızca bu panel açıkken, tarayıcı 30 saniyede bir veri yenilerken çalışır; 7/24 sunucu botu değildir.</div>
+      <div className="paper-safety-note">Risk varsayılanları: işlem başına %0,5 özkaynak riski · günlük %1,5 kayıp kilidi · en fazla 20x simülasyon kaldıraç · giriş/çıkış komisyonu ve kayma varsayımı. Motor tarayıcı açıkken 30 saniyede bir piyasayı yeniden tarar; strateji yalnızca yeni kapanmış mumla sinyalini günceller. TP/STOP sonrası aynı mumda tekrar giriş yapmaz, sonraki yeni mumda LONG/SHORT fırsatlarını yeniden sıralar. Bu henüz 7/24 sunucu botu değildir.</div>
     </section>
     <section className="detail-layout">
       <div className="panel main-panel"><div className="section-heading compact"><div><div className="eyebrow">ASSET DETAIL / 5M</div><h2>{selectedSymbol.replace("USDT", "")}<span className="heading-muted"> / USDT</span></h2></div><span className="live-tag"><i className="pulse-dot" /> CLOSED CANDLES</span></div>
