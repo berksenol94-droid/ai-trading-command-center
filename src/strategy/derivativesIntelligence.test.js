@@ -21,7 +21,7 @@ function history({
   const takerFlow = Array.from({ length: 7 }, (_, index) => ({
     timestamp: start + index * 2 * 60 * 60 * 1000,
     availableAt: start + (index + 1) * 2 * 60 * 60 * 1000,
-    buySellRatio: String(taker),
+    buySellRatio: String(taker + index * 0.01),
     buyVol: "100",
     sellVol: String(100 / taker)
   }));
@@ -75,7 +75,7 @@ test("future records are not used before their publication/completion time", () 
   assert.equal(beforePeriodEnd.available, true);
   assert.ok(beforePeriodEnd.timestamps.taker <= now - 90 * 60 * 1000);
   assert.ok(beforePeriodEnd.timestamps.globalLongShort <= now - 90 * 60 * 1000);
-  assert.notEqual(beforePeriodEnd.takerBuySellRatio, 1.2);
+  assert.equal(beforePeriodEnd.takerBuySellRatio, 1.24);
 });
 
 test("stale or missing derivatives data fails closed", () => {
