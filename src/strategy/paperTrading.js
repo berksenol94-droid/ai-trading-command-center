@@ -158,7 +158,10 @@ function openPosition(state, market, signal, now) {
   const metrics = getPaperMetrics(state);
   const riskBudget = metrics.equity * state.settings.riskPerTrade;
   const riskQty = riskBudget / stopDistance;
-  const maxQty = metrics.equity * state.settings.maxLeverage / entryPrice;
+  const usedNotional = state.positions.reduce((sum, position) =>
+    sum + position.remainingQty * Number(position.lastPrice || position.entry), 0);
+  const availableNotional = Math.max(0, metrics.equity * state.settings.maxLeverage - usedNotional);
+  const maxQty = availableNotional / entryPrice;
   const qty = Math.min(riskQty, maxQty);
   if (!Number.isFinite(qty) || qty <= 0) return;
   const fill = side === "LONG"
