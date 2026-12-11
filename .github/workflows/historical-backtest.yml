@@ -1,0 +1,35 @@
+name: Historical Paper Backtest
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/strategy/backtest.js"
+      - "scripts/run-historical-backtest.js"
+      - ".github/workflows/historical-backtest.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  historical-backtest:
+    name: Run 30-day BTC ETH SOL paper backtest
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Download Binance public futures candles and simulate
+        run: node scripts/run-historical-backtest.js
+      - name: Save full backtest report
+        uses: actions/upload-artifact@v4
+        with:
+          name: historical-paper-backtest-report
+          path: historical-backtest-report.json
+          if-no-files-found: error
+          retention-days: 14
