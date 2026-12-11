@@ -2,7 +2,7 @@
 
 A safety-first cryptocurrency market analysis dashboard with Gemini-assisted commentary.
 
-## Current release: 0.4.0
+## Current release: 0.5.0
 
 The current application includes:
 - React dashboard for BTCUSDT, ETHUSDT and SOLUSDT.
@@ -13,18 +13,19 @@ The current application includes:
 - Responsive dashboard with deterministic multi-timeframe signal radar.
 - 30-day historical backtest for BTCUSDT, ETHUSDT and SOLUSDT, using Binance USDⓈ-M 5m public klines and 15 days of indicator warm-up data.
 - Server-side market-intelligence adapters for CoinGecko, CoinMarketCap derivatives/liquidations and Crypto.com public order books.
+- Side-by-side 30-day historical comparison: technical baseline versus Binance derivatives-aware filter using historical open interest, funding, taker buy/sell volume and global long/short account ratio.
 - Market-intelligence context is displayed per asset and passed to Gemini commentary with exchange/source labels.
 - Browser-local paper trading ledger with automatic simulated entries, partial take-profit, stop management, fee/slippage estimates, daily loss lock, journal and performance metrics.
 - Production Dockerfile for cloud deployment.
 
-## Historical backtest (0.3.0)
+## Historical backtest (0.5.0)
 
 - The dashboard includes a **Run 30-day simulation** control. It fetches approximately 45 days of 5m public candles from the user's browser: 15 days are reserved for indicator warm-up and the final 30 days are evaluated.
 - Signals are computed using completed candles; simulated entries occur at the following 5m candle open to avoid same-candle lookahead.
 - The simulation applies 0.5% risk per trade (sized after estimated entry/stop slippage and round-trip fees), 1.5% daily loss lock, 3x portfolio exposure ceiling, 0.04% fee per fill, 0.02% slippage per fill, and a minimum 2.0 net reward/risk filter.
 - If a candle opens beyond a stop level, the backtest models the worse opening price plus adverse slippage. If stop and target are both touched within one candle, stop-first handling is used.
 - Results include breakdowns by symbol, LONG/SHORT direction, exit reason, and absolute signal-score band. These diagnostics help identify weak signal groups rather than optimize against one short sample.
-- The GitHub-hosted data run was blocked by Binance HTTP 451 for the runner's region; no historical performance result is claimed until the browser-side test completes using data access available to the user.
+- The GitHub-hosted data run was blocked by Binance HTTP 451 for the runner's region. Run historical comparisons from the browser using the user's normal public Binance data access.
 
 ## Market intelligence (0.4.0)
 
