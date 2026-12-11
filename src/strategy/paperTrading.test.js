@@ -108,7 +108,7 @@ test("completed stop is logged for immediate rescan but cannot re-enter on the s
   assert.equal(stopped.positions.length, 0);
   assert.ok(stopped.events.some((event) => event.type === "RESCAN" && event.symbol === "BTCUSDT"));
   const nextCandle = { open: 99, high: 99.5, low: 98.8, close: 99.2, closeTime: now + 600000 };
-  const rescanned = processPaperSnapshot(stopped, [{ symbol: "BTCUSDT", price: 99.2, candles: [nextCandle] }], [signal("BTCUSDT", "SHORT")], now + 600001);
+  const rescanned = processPaperSnapshot(stopped, [{ symbol: "BTCUSDT", price: 99.2, candles: [nextCandle] }], [signal("BTCUSDT", "SHORT", 99.2)], now + 600001);
   assert.equal(rescanned.positions.length, 1);
   assert.equal(rescanned.positions[0].side, "SHORT");
 });
