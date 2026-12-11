@@ -37,7 +37,7 @@ test("entries are filled at the next candle open, not the signal candle close", 
   const candles = [
     candle(0),
     candle(1, { close: 100.2 }),
-    candle(2, { open: 100.25, high: 102.8, low: 100.1, close: 102.5 }),
+    candle(2, { open: 100.21, high: 102.8, low: 100.1, close: 102.5 }),
     candle(3, { open: 103, high: 103.2, low: 102.8, close: 103 })
   ];
   const result = runBacktest({
