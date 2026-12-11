@@ -17,6 +17,8 @@ function longEvaluator(market) {
   return {
     symbol: market.symbol,
     decision: "LONG",
+    score: 80,
+    reasons: ["test trend confirmation"],
     tradePlan: { entry, stop: entry - 1, target1: entry + 1.5, target2: entry + 2.5 }
   };
 }
@@ -51,7 +53,10 @@ test("entries are filled at the next candle open, not the signal candle close", 
   const firstEntry = result.trades.find((trade) => trade.openedAt === candles[2].openTime);
   assert.ok(firstEntry);
   assert.ok(firstEntry.entryPrice > candles[2].open);
+  assert.ok(firstEntry.estimatedCashRisk <= firstEntry.riskBudget + 0.0001);
   assert.equal(firstEntry.exitReason, "TAKE_PROFIT_2");
+  assert.equal(result.metrics.bySide.LONG.trades, result.metrics.totalTrades);
+  assert.equal(result.metrics.byScoreBand["75-84"].trades, result.metrics.totalTrades);
 });
 
 test("stop is assumed first when stop and target occur in the same candle", () => {
@@ -84,4 +89,22 @@ test("backtest rejects invalid settings and insufficient common candles", () => 
     startTime: 0,
     endTime: FIVE_MINUTES
   }), /mum sayısı yetersiz/);
+});
+
+test("stop gap uses the worse candle open instead of the stop price", () => {
+  const candles = [
+    candle(0),
+    candle(1),
+    candle(2, { open: 98.5, high: 99.2, low: 98.1, close: 98.7 })
+  ];
+  const result = runBacktest({
+    candlesBySymbol: { BTCUSDT: candles },
+    startTime: candles[1].closeTime,
+    endTime: candles[2].closeTime,
+    evaluator: longEvaluator
+  });
+  assert.equal(result.trades.length, 1);
+  assert.equal(result.trades[0].exitReason, "STOP_GAP");
+  assert.ok(result.trades[0].exitPrice < 99);
+  assert.equal(result.metrics.byExitReason.STOP_GAP.trades, 1);
 });
