@@ -402,7 +402,9 @@ function App() {
           leverage,
           metrics: result.metrics,
           period: result.period,
-          trades: result.trades.length
+          trades: result.trades.length,
+          averageLeverage: result.trades.length ? result.trades.reduce((sum, trade) => sum + (trade.leverage || 0), 0) / result.trades.length : 0,
+          peakLeverage: result.trades.reduce((peak, trade) => Math.max(peak, trade.leverage || 0), 0)
         };
       });
 
@@ -549,9 +551,11 @@ function App() {
       {leverageComparisonResults && <section className="model-comparison-section">
         <div className="paper-subheading"><strong>Kaldıraç karşılaştırması · Aynı strateji</strong><span>100 USDT başlangıç · Aynı sinyaller, mumlar ve maliyetler</span></div>
         <div className="table-wrap"><table className="data-table">
-          <thead><tr><th>Kaldıraç</th><th>Son bakiye</th><th>Net PnL</th><th>İşlem</th><th>Kazanma</th><th>Profit factor</th><th>Maks. düşüş</th></tr></thead>
+          <thead><tr><th>Kaldıraç tavanı</th><th>Ort. kullanılan</th><th>En yüksek</th><th>Son bakiye</th><th>Net PnL</th><th>İşlem</th><th>Kazanma</th><th>Profit factor</th><th>Maks. düşüş</th></tr></thead>
           <tbody>{leverageComparisonResults.map((item) => <tr key={item.leverage}>
             <td><strong>{item.leverage}x</strong></td>
+            <td>{currency(item.averageLeverage, 2)}x</td>
+            <td>{currency(item.peakLeverage, 2)}x</td>
             <td>{currency(item.metrics.endingBalance, 2)} USDT</td>
             <td>{(item.metrics.netPnl >= 0 ? "+" : "") + currency(item.metrics.netPnl, 2)} USDT</td>
             <td>{item.metrics.totalTrades}</td>
