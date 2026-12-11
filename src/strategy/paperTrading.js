@@ -6,7 +6,7 @@ export const PAPER_DEFAULTS = Object.freeze({
   feeRate: 0.0004,
   slippageRate: 0.0002,
   maxDataAgeMs: 10 * 60 * 1000,
-  maxOpenPositions: 3,
+  maxOpenPositions: 2,
   minNetRewardRisk: 2
 });
 
@@ -29,6 +29,8 @@ export function createPaperState(overrides = {}) {
     trades: [],
     events: [],
     lastProcessed: {},
+    lastExitBySymbol: {},
+    dailyLockRecorded: false,
     createdAt: new Date().toISOString()
   };
 }
@@ -94,7 +96,9 @@ function exitPosition(state, position, price, reason, candleTime) {
     trade.durationMs = Date.now() - new Date(trade.openedAt).getTime();
   }
   state.positions = state.positions.filter((item) => item.id !== position.id);
+  state.lastExitBySymbol = { ...(state.lastExitBySymbol || {}), [position.symbol]: candleTime };
   recordEvent(state, "EXIT", position.symbol + " " + reason, { symbol: position.symbol, price: round(adversePrice, 8), netPnl: round(net, 6), candleTime });
+  recordEvent(state, "RESCAN", position.symbol + " işlemi tamamlandı; yeni LONG/SHORT giriş bölgesi aranıyor.", { symbol: position.symbol, previousSide: position.side, exitReason: reason, referencePrice: round(adversePrice, 8), candleTime });
 }
 
 function updateOpenPosition(state, position, market) {
@@ -154,7 +158,11 @@ function openPosition(state, market, signal, now) {
   const entryPrice = getPrice(market);
   const side = signal.decision;
   const stopDistance = Math.abs(entryPrice - plan.stop);
-  if (!Number.isFinite(entryPrice) || entryPrice <= 0 || !Number.isFinite(stopDistance) || stopDistance <= 0) return;
+  const isLong = side === "LONG";
+  const validLevels = isLong
+    ? plan.stop < entryPrice && plan.target1 > entryPrice && plan.target2 > plan.target1
+    : plan.stop > entryPrice && plan.target1 < entryPrice && plan.target2 < plan.target1;
+  if (!Number.isFinite(entryPrice) || entryPrice <= 0 || !Number.isFinite(stopDistance) || stopDistance <= 0 || !validLevels) return;
   const metrics = getPaperMetrics(state);
   const riskBudget = metrics.equity * state.settings.riskPerTrade;
   const riskQty = riskBudget / stopDistance;
@@ -185,7 +193,9 @@ function openPosition(state, market, signal, now) {
     notional: round(notional, 4), leverage: round(notional / metrics.equity, 3),
     stop: round(plan.stop, 8), target1: round(plan.target1, 8), target2: round(plan.target2, 8),
     riskBudget: round(riskBudget, 4), entryFee: round(entryFee, 6), netRewardRisk: round(netRewardRisk, 3),
-    netPnl: round(-entryFee, 6), partialExits: [], strategyVersion: signal.strategyVersion
+    netPnl: round(-entryFee, 6), partialExits: [], strategyVersion: signal.strategyVersion,
+    signalScore: Number.isFinite(signal.score) ? signal.score : null,
+    signalReasons: Array.isArray(signal.reasons) ? signal.reasons.slice(0, 8) : []
   };
   state.balance -= entryFee;
   state.positions.push({
@@ -205,6 +215,7 @@ export function processPaperSnapshot(previousState, markets, signals, now = Date
   const today = dayKey(now);
   if (state.day !== today) {
     state.day = today;
+    state.dailyLockRecorded = false;
     state.dayStartEquity = getPaperMetrics(state).equity;
     recordEvent(state, "DAY_RESET", "Günlük risk limiti yeni gün için sıfırlandı.");
   }
@@ -225,14 +236,30 @@ export function processPaperSnapshot(previousState, markets, signals, now = Date
     const dailyLoss = state.dayStartEquity - metrics.equity;
     const dailyLocked = dailyLoss >= state.dayStartEquity * state.settings.dailyLossLimit;
     if (!dailyLocked && state.positions.length < state.settings.maxOpenPositions) {
-      for (const signal of signals) {
+      // Rank fresh candidates before allocating the two available slots.
+      const candidates = signals
+        .filter((signal) => ["LONG", "SHORT"].includes(signal.decision) && signal.tradePlan)
+        .filter((signal) => !state.positions.some((position) => position.symbol === signal.symbol))
+        .map((signal) => {
+          const market = marketBySymbol[signal.symbol];
+          const candle = getLastCandle(market);
+          const entry = getPrice(market);
+          const plan = signal.tradePlan || {};
+          const stopDistance = Math.abs(entry - Number(plan.stop));
+          const rewardDistance = Math.abs(Number(plan.target2) - entry);
+          return { signal, market, candle, netRR: stopDistance > 0 ? rewardDistance / stopDistance : 0, score: Math.abs(Number(signal.score) || 0) };
+        })
+        .filter(({ market, candle }) => market && candle &&
+          Number.isFinite(candle.closeTime) &&
+          now - candle.closeTime <= state.settings.maxDataAgeMs &&
+          candle.closeTime <= now &&
+          state.lastProcessed[market.symbol] !== candle.closeTime &&
+          (state.lastExitBySymbol?.[market.symbol] ?? -1) < candle.closeTime)
+        .sort((a, b) => b.score - a.score || b.netRR - a.netRR || a.signal.symbol.localeCompare(b.signal.symbol));
+
+      for (const candidate of candidates) {
         if (state.positions.length >= state.settings.maxOpenPositions) break;
-        if (!["LONG", "SHORT"].includes(signal.decision) || !signal.tradePlan) continue;
-        if (state.positions.some((position) => position.symbol === signal.symbol)) continue;
-        const market = marketBySymbol[signal.symbol];
-        const candle = getLastCandle(market);
-        if (!market || !candle || now - candle.closeTime > state.settings.maxDataAgeMs || candle.closeTime > now) continue;
-        if (state.lastProcessed[signal.symbol] === candle.closeTime) continue;
+        const { signal, market, candle } = candidate;
         state.lastProcessed[signal.symbol] = candle.closeTime;
         openPosition(state, market, signal, now);
       }
