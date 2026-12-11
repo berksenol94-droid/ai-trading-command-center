@@ -52,8 +52,8 @@ export function evaluateMarket(market, options = {}) {
     const frame = frames[tf];
     const side = direction(frame);
     if (side && frame.macd * side > 0) add(tf + " MACD momentum", side * (tf === "15m" ? 8 : 6));
-    if (side && frame.price > frame.vwap24) add(tf + " VWAP", side === 1 ? 6 : -6);
-    else if (side && frame.price < frame.vwap24) add(tf + " VWAP", side === -1 ? 6 : -6);
+    if (frame.price > frame.vwap24) add(tf + " VWAP", 6);
+    else if (frame.price < frame.vwap24) add(tf + " VWAP", -6);
     const rsiPoints = side === 1 && frame.rsi14 >= 52 && frame.rsi14 <= 68 ? 5
       : side === -1 && frame.rsi14 >= 32 && frame.rsi14 <= 48 ? -5 : 0;
     add(tf + " RSI", rsiPoints);
