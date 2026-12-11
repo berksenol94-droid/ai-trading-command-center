@@ -98,6 +98,36 @@ function summarise(trades, startingBalance, endingBalance, maxDrawdownPct, fees,
   const grossWins = wins.reduce((sum, trade) => sum + trade.netPnl, 0);
   const grossLosses = Math.abs(losses.reduce((sum, trade) => sum + trade.netPnl, 0));
   const profitFactor = grossLosses > 0 ? grossWins / grossLosses : grossWins > 0 ? null : 0;
+  const breakdown = (items) => {
+    const itemWins = items.filter((trade) => trade.netPnl > 0);
+    const itemLosses = items.filter((trade) => trade.netPnl < 0);
+    const winTotal = itemWins.reduce((sum, trade) => sum + trade.netPnl, 0);
+    const lossTotal = Math.abs(itemLosses.reduce((sum, trade) => sum + trade.netPnl, 0));
+    return {
+      trades: items.length,
+      wins: itemWins.length,
+      losses: itemLosses.length,
+      winRatePct: items.length ? round(itemWins.length / items.length * 100, 2) : 0,
+      netPnl: round(items.reduce((sum, trade) => sum + trade.netPnl, 0), 4),
+      profitFactor: lossTotal > 0 ? round(winTotal / lossTotal, 3) : winTotal > 0 ? null : 0,
+      averageWin: itemWins.length ? round(winTotal / itemWins.length, 4) : 0,
+      averageLoss: itemLosses.length ? round(-lossTotal / itemLosses.length, 4) : 0
+    };
+  };
+  const bySide = Object.fromEntries(["LONG", "SHORT"].map((side) => [
+    side, breakdown(closed.filter((trade) => trade.side === side))
+  ]));
+  const byExitReason = Object.fromEntries([...new Set(closed.map((trade) => trade.exitReason))]
+    .map((reason) => [reason, breakdown(closed.filter((trade) => trade.exitReason === reason))]));
+  const byScoreBand = Object.fromEntries(["65-74", "75-84", "85+"].map((band) => {
+    const [min, max] = band === "85+" ? [85, Infinity] : band.split("-").map(Number);
+    return [band, breakdown(closed.filter((trade) =>
+      trade.signalScore !== null && Math.abs(trade.signalScore) >= min && Math.abs(trade.signalScore) <= max
+    ))];
+  }));
+  const averageDurationMinutes = closed.length
+    ? round(closed.reduce((sum, trade) => sum + (trade.durationMs || 0), 0) / closed.length / 60000, 2)
+    : 0;
   let lossStreak = 0;
   let maxLossStreak = 0;
   for (const trade of [...closed].sort((a, b) => a.closedAt - b.closedAt)) {
@@ -118,7 +148,11 @@ function summarise(trades, startingBalance, endingBalance, maxDrawdownPct, fees,
     averageWin: wins.length ? round(grossWins / wins.length, 4) : 0,
     averageLoss: losses.length ? round(-grossLosses / losses.length, 4) : 0,
     expectancyPerTrade: closed.length ? round(closed.reduce((sum, trade) => sum + trade.netPnl, 0) / closed.length, 4) : 0,
+    averageDurationMinutes,
     maxConsecutiveLosses: maxLossStreak,
+    bySide,
+    byExitReason,
+    byScoreBand,
     estimatedFees: round(fees, 4),
     estimatedSlippage: round(slippage, 4),
     perSymbol
@@ -212,25 +246,38 @@ export function runBacktest({
     if (positions.some((position) => position.symbol === symbol) || positions.length >= settings.maxOpenPositions) return;
     const equity = currentEquity(balance, positions, lastMarks, settings.feeRate);
     const riskBudget = equity * settings.riskPerTrade;
-    const stopDistance = Math.abs(bar.open - plan.stop);
-    if (!(stopDistance > 0) || !finite(riskBudget)) return;
-    const usedNotional = positions.reduce((sum, position) => sum + position.remainingQty * (lastMarks[position.symbol] || position.entry), 0);
-    const availableNotional = Math.max(0, equity * settings.maxLeverage - usedNotional);
-    const rawQty = riskBudget / stopDistance;
-    const qty = Math.min(rawQty, availableNotional / bar.open);
-    if (!(qty > 0) || !finite(qty)) return;
-    const entryFill = signal.decision === "LONG"
+    if (!(riskBudget > 0) || !finite(riskBudget)) return;
+    const isLong = signal.decision === "LONG";
+    const entryFill = isLong
       ? bar.open * (1 + settings.slippageRate)
       : bar.open * (1 - settings.slippageRate);
+    const stopFillEstimate = isLong
+      ? plan.stop * (1 - settings.slippageRate)
+      : plan.stop * (1 + settings.slippageRate);
+    const target2FillEstimate = isLong
+      ? plan.target2 * (1 - settings.slippageRate)
+      : plan.target2 * (1 + settings.slippageRate);
+    const stopIsOnCorrectSide = isLong
+      ? plan.stop < entryFill && plan.target2 > entryFill
+      : plan.stop > entryFill && plan.target2 < entryFill;
+    if (!stopIsOnCorrectSide) return;
+
+    // Size from estimated loss including adverse entry/stop slippage and both-side fees.
+    const riskPerUnit = Math.abs(entryFill - stopFillEstimate)
+      + (Math.abs(entryFill) + Math.abs(stopFillEstimate)) * settings.feeRate;
+    const rewardPerUnit = Math.abs(target2FillEstimate - entryFill)
+      - (Math.abs(entryFill) + Math.abs(target2FillEstimate)) * settings.feeRate;
+    const netRR = riskPerUnit > 0 ? rewardPerUnit / riskPerUnit : 0;
+    if (!(riskPerUnit > 0) || netRR < settings.minNetRewardRisk) return;
+
+    const usedNotional = positions.reduce((sum, position) => sum + position.remainingQty * (lastMarks[position.symbol] || position.entry), 0);
+    const availableNotional = Math.max(0, equity * settings.maxLeverage - usedNotional);
+    const riskQty = riskBudget / riskPerUnit;
+    const qty = Math.min(riskQty, availableNotional / entryFill);
+    if (!(qty > 0) || !finite(qty)) return;
     const notional = entryFill * qty;
     const entryFee = notional * settings.feeRate;
-    const estimateRisk = stopDistance + bar.open * settings.feeRate + plan.stop * settings.feeRate
-      + bar.open * settings.slippageRate + plan.stop * settings.slippageRate;
-    const rewardDistance = Math.abs(plan.target2 - bar.open);
-    const estimateReward = rewardDistance - bar.open * settings.feeRate - plan.target2 * settings.feeRate
-      - bar.open * settings.slippageRate - plan.target2 * settings.slippageRate;
-    const netRR = estimateRisk > 0 ? estimateReward / estimateRisk : 0;
-    if (notional > equity * settings.maxLeverage + 1e-8 || entryFee >= balance || netRR < settings.minNetRewardRisk) return;
+    if (notional > equity * settings.maxLeverage + 1e-8 || entryFee >= balance) return;
 
     const id = symbol + "-" + now;
     balance -= entryFee;
@@ -242,7 +289,10 @@ export function runBacktest({
       notional: round(notional, 4), leverage: round(notional / equity, 3),
       stop: round(plan.stop, 8), target1: round(plan.target1, 8), target2: round(plan.target2, 8),
       riskBudget: round(riskBudget, 4), entryFee: round(entryFee, 6),
-      netRewardRisk: round(netRR, 3), netPnl: -entryFee, partialExits: []
+      estimatedCashRisk: round(riskPerUnit * qty, 6),
+      netRewardRisk: round(netRR, 3), signalScore: finite(signal.score) ? signal.score : null,
+      signalReasons: Array.isArray(signal.reasons) ? signal.reasons.slice(0, 8) : [],
+      netPnl: -entryFee, partialExits: []
     };
     trades.unshift(trade);
     positions.push({
@@ -279,7 +329,11 @@ export function runBacktest({
       const target1Hit = !position.target1Done && (isLong ? candle.high >= position.target1 : candle.low <= position.target1);
       const target2Hit = isLong ? candle.high >= position.target2 : candle.low <= position.target2;
       if (stopHit) {
-        applyExit(position, position.remainingQty, position.stop, position.target1Done ? "BREAKEVEN_STOP" : "STOP_LOSS", time);
+        // If the candle opens through the stop, model the worse opening price, not the stop level.
+        const gapThroughStop = isLong ? candle.open < position.stop : candle.open > position.stop;
+        const rawStopFill = gapThroughStop ? candle.open : position.stop;
+        const stopReason = gapThroughStop ? "STOP_GAP" : position.target1Done ? "BREAKEVEN_STOP" : "STOP_LOSS";
+        applyExit(position, position.remainingQty, rawStopFill, stopReason, time);
       } else if (target2Hit) {
         if (target1Hit && !position.target1Done) {
           const partialQty = Math.min(position.remainingQty, position.initialQty * 0.5);
