@@ -3,6 +3,7 @@ import { calculateIndicators } from "../server/indicators.js";
 import { evaluateMarket } from "./strategy/scanner.js";
 import { createPaperState, getPaperMetrics, processPaperSnapshot, closePaperPosition } from "./strategy/paperTrading.js";
 import { runBacktest as runHistoricalBacktest, DAY_MS } from "./strategy/backtest.js";
+import { evaluateMarketWithDerivatives, DERIVATIVE_PERIOD_MS } from "./strategy/derivativesIntelligence.js";
 
 const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
 const formatCompact = (value) => value == null || !Number.isFinite(value)
@@ -22,6 +23,67 @@ const currency = (value, digits = 2) =>
   value == null || !Number.isFinite(value) ? "—"
     : new Intl.NumberFormat("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
 const dateLabel = (value) => new Date(value).toLocaleString("tr-TR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+
+async function fetchBinanceHistory(path, symbol, startTime, endTime, period, limit) {
+  const url = new URL("https://fapi.binance.com" + path);
+  url.searchParams.set("symbol", symbol);
+  url.searchParams.set("startTime", String(startTime));
+  url.searchParams.set("endTime", String(endTime));
+  url.searchParams.set("limit", String(limit));
+  if (period) url.searchParams.set("period", period);
+  const response = await fetch(url);
+  if (!response.ok) throw new Error("Binance türev verisi " + path + " " + symbol + " HTTP " + response.status);
+  const payload = await response.json();
+  if (!Array.isArray(payload)) throw new Error(path + " " + symbol + " için beklenmeyen veri formatı.");
+  return payload;
+}
+
+async function fetchHistoricalDerivatives(symbol, startTime, endTime) {
+  const [openInterestRows, takerRows, ratioRows, fundingRows] = await Promise.all([
+    fetchBinanceHistory("/futures/data/openInterestHist", symbol, startTime, endTime, "2h", 500),
+    fetchBinanceHistory("/futures/data/takerlongshortRatio", symbol, startTime, endTime, "2h", 500),
+    fetchBinanceHistory("/futures/data/globalLongShortAccountRatio", symbol, startTime, endTime, "2h", 500),
+    fetchBinanceHistory("/fapi/v1/fundingRate", symbol, startTime, endTime, null, 1000)
+  ]);
+  const toNumber = (value) => {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  };
+  const openInterest = openInterestRows.map((row) => ({
+    timestamp: Number(row.timestamp),
+    sumOpenInterest: toNumber(row.sumOpenInterest),
+    sumOpenInterestValue: toNumber(row.sumOpenInterestValue)
+  })).filter((row) => Number.isFinite(row.timestamp) && row.sumOpenInterestValue > 0)
+    .sort((a, b) => a.timestamp - b.timestamp);
+  const takerFlow = takerRows.map((row) => ({
+    timestamp: Number(row.timestamp),
+    availableAt: Number(row.timestamp) + DERIVATIVE_PERIOD_MS,
+    buySellRatio: toNumber(row.buySellRatio),
+    buyVol: toNumber(row.buyVol),
+    sellVol: toNumber(row.sellVol)
+  })).filter((row) => Number.isFinite(row.availableAt) && row.buySellRatio > 0)
+    .sort((a, b) => a.availableAt - b.availableAt);
+  const globalLongShort = ratioRows.map((row) => ({
+    timestamp: Number(row.timestamp),
+    longShortRatio: toNumber(row.longShortRatio),
+    longAccount: toNumber(row.longAccount),
+    shortAccount: toNumber(row.shortAccount)
+  })).filter((row) => Number.isFinite(row.timestamp) && row.longShortRatio > 0)
+    .sort((a, b) => a.timestamp - b.timestamp);
+  const funding = fundingRows.map((row) => ({
+    fundingTime: Number(row.fundingTime),
+    fundingRate: toNumber(row.fundingRate),
+    markPrice: toNumber(row.markPrice)
+  })).filter((row) => Number.isFinite(row.fundingTime) && Number.isFinite(row.fundingRate))
+    .sort((a, b) => a.fundingTime - b.fundingTime);
+
+  if (openInterest.length < 200 || takerFlow.length < 200 || globalLongShort.length < 200 || funding.length < 10) {
+    throw new Error(symbol + " türev verisi yetersiz. OI " + openInterest.length +
+      ", taker " + takerFlow.length + ", long/short " + globalLongShort.length +
+      ", funding " + funding.length + ". Testi eksik veriyle çalıştırmayacağım.");
+  }
+  return { openInterest, takerFlow, globalLongShort, funding };
+}
 
 async function fetchHistoricalCandles(symbol, startTime, endTime) {
   const candles = [];
@@ -95,6 +157,7 @@ function App() {
   const [backtestLoading, setBacktestLoading] = useState(false);
   const [backtestError, setBacktestError] = useState("");
   const [backtestResult, setBacktestResult] = useState(null);
+  const [derivativesBacktestResult, setDerivativesBacktestResult] = useState(null);
   const [storageReady] = useState(() => {
     try { const key = "__paper_storage_test__"; localStorage.setItem(key, "1"); localStorage.removeItem(key); return true; }
     catch { return false; }
@@ -186,32 +249,62 @@ function App() {
   const togglePaper = () => setPaperState((previous) => ({ ...previous, enabled: !previous.enabled }));
   const resetPaper = () => { if (window.confirm("Sanal bakiye, açık pozisyonlar ve işlem geçmişi sıfırlansın mı?")) setPaperState(createPaperState()); };
   const executeHistoricalBacktest = async () => {
-    setBacktestLoading(true); setBacktestError(""); setBacktestResult(null);
+    setBacktestLoading(true); setBacktestError(""); setBacktestResult(null); setDerivativesBacktestResult(null);
     try {
       const now = Date.now();
       const intervalMs = 5 * 60 * 1000;
       const downloadStart = Math.floor((now - 45 * DAY_MS) / intervalMs) * intervalMs;
       const testStart = Math.floor((now - 30 * DAY_MS) / intervalMs) * intervalMs;
+      const derivativesStart = testStart - 8 * 60 * 60 * 1000;
       const endTime = now - 1;
       const entries = await Promise.all(SYMBOLS.map(async (symbol) => [
         symbol,
         await fetchHistoricalCandles(symbol, downloadStart, endTime)
       ]));
+      const derivativesEntries = await Promise.all(SYMBOLS.map(async (symbol) => [
+        symbol,
+        await fetchHistoricalDerivatives(symbol, derivativesStart, endTime)
+      ]));
       const candlesBySymbol = Object.fromEntries(entries);
+      const derivativesBySymbol = Object.fromEntries(derivativesEntries);
       const counts = Object.values(candlesBySymbol).map((items) => items.length);
       if (counts.some((count) => count < 8000)) {
         throw new Error("30 günlük test ve indikatör ısınma süresi için yeterli 5 dakikalık mum alınamadı: " + counts.join(" / "));
       }
-      const result = runHistoricalBacktest({
+      // Both models see the same candles, fees, risk limits and test period.
+      // Only the second model receives historical OI/funding/taker/long-short context.
+      const baseline = runHistoricalBacktest({
         candlesBySymbol,
         startTime: testStart,
         endTime,
         settings: { startingBalance: 100 }
       });
+      const enhanced = runHistoricalBacktest({
+        candlesBySymbol,
+        derivativesBySymbol,
+        evaluator: (market, context) => evaluateMarketWithDerivatives(market, context),
+        startTime: testStart,
+        endTime,
+        settings: { startingBalance: 100 }
+      });
+      const downloadedCandles = Object.fromEntries(entries.map(([symbol, items]) => [symbol, items.length]));
+      const downloadedDerivatives = Object.fromEntries(derivativesEntries.map(([symbol, data]) => [symbol, {
+        openInterest: data.openInterest.length,
+        takerFlow: data.takerFlow.length,
+        globalLongShort: data.globalLongShort.length,
+        funding: data.funding.length
+      }]));
       setBacktestResult({
-        ...result,
-        dataSource: "Binance USDⓈ-M Futures · 5m historical klines",
-        downloadedCandles: Object.fromEntries(entries.map(([symbol, items]) => [symbol, items.length]))
+        ...baseline,
+        dataSource: "Binance USDⓈ-M Futures · 5m candles",
+        downloadedCandles,
+        downloadedDerivatives
+      });
+      setDerivativesBacktestResult({
+        ...enhanced,
+        dataSource: "Binance USDⓈ-M Futures · 5m + 2h derivatives history",
+        downloadedCandles,
+        downloadedDerivatives
       });
     } catch (err) {
       setBacktestError(err.message || "Geçmiş veri simülasyonu başarısız.");
