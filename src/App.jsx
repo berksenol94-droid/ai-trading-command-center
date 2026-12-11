@@ -198,7 +198,8 @@ function App() {
     try {
       const timeframes = ["5m", "15m", "1h", "4h"];
       const symbols = await Promise.all(SYMBOLS.map(async (symbol) => {
-        const frames = await Promise.all(timeframes.map(async (interval) => {
+        const [frames, binanceBook] = await Promise.all([
+          Promise.all(timeframes.map(async (interval) => {
           const url = new URL("https://fapi.binance.com/fapi/v1/klines");
           url.searchParams.set("symbol", symbol);
           url.searchParams.set("interval", interval);
@@ -214,7 +215,9 @@ function App() {
           })).filter((c) => Object.values(c).every(Number.isFinite) && c.open > 0 && c.high >= c.low && c.close > 0 && c.closeTime < now);
           if (candles.length < 55) throw new Error("Yetersiz kapanmış mum: " + symbol + " " + interval);
           return [interval, { indicators: calculateIndicators(candles), candles: candles.slice(-60) }];
-        }));
+          })),
+          fetchBinanceDepthSnapshot(symbol).catch(() => null)
+        ]);
         const framesByTime = Object.fromEntries(frames);
         const trend = (frame) => frame.ema20 == null || frame.ema50 == null ? "UNKNOWN" : frame.ema20 > frame.ema50 ? "UP" : frame.ema20 < frame.ema50 ? "DOWN" : "FLAT";
         return {
@@ -224,6 +227,7 @@ function App() {
           trend4h: trend(framesByTime["4h"].indicators),
           indicators: framesByTime["15m"].indicators,
           candles: framesByTime["5m"].candles,
+          binanceBook,
           timeframes: Object.fromEntries(timeframes.map((tf) => [tf, framesByTime[tf].indicators]))
         };
       }));
