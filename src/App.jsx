@@ -4,6 +4,7 @@ import { evaluateMarket } from "./strategy/scanner.js";
 import { createPaperState, getPaperMetrics, processPaperSnapshot, closePaperPosition } from "./strategy/paperTrading.js";
 import { runBacktest as runHistoricalBacktest, DAY_MS } from "./strategy/backtest.js";
 import { evaluateMarketWithDerivatives, DERIVATIVE_PERIOD_MS } from "./strategy/derivativesIntelligence.js";
+import { normalizeForceOrderMessage, aggregateLiquidationClusters, LIQUIDATION_EVENT_LIMIT } from "./strategy/liquidationIntelligence.js";
 
 const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
 const formatCompact = (value) => value == null || !Number.isFinite(value)
@@ -197,6 +198,10 @@ function App() {
   const [backtestError, setBacktestError] = useState("");
   const [backtestResult, setBacktestResult] = useState(null);
   const [derivativesBacktestResult, setDerivativesBacktestResult] = useState(null);
+  const [liquidationEvents, setLiquidationEvents] = useState(() => {
+    try { const saved = JSON.parse(localStorage.getItem("ai-trading-liquidation-events-v1") || "[]"); return Array.isArray(saved) ? saved : []; }
+    catch { return []; }
+  });
   const [storageReady] = useState(() => {
     try { const key = "__paper_storage_test__"; localStorage.setItem(key, "1"); localStorage.removeItem(key); return true; }
     catch { return false; }
@@ -284,6 +289,22 @@ function App() {
     };
   }, [loadMarket, loadHealth, loadIntelligence]);
   useEffect(() => {
+    const streams = SYMBOLS.map((symbol) => symbol.toLowerCase() + "@forceOrder").join("/");
+    const socket = new WebSocket("wss://fstream.binance.com/stream?streams=" + streams);
+    socket.onmessage = (message) => {
+      try {
+        const event = normalizeForceOrderMessage(JSON.parse(message.data));
+        if (!event) return;
+        setLiquidationEvents((previous) => {
+          const next = [...previous.filter((item) => item.id !== event.id), event].filter((item) => Date.now() - item.timestamp <= 86400000).slice(-LIQUIDATION_EVENT_LIMIT);
+          try { localStorage.setItem("ai-trading-liquidation-events-v1", JSON.stringify(next)); } catch { /* Keep live session data in memory. */ }
+          return next;
+        });
+      } catch { /* Ignore malformed stream frames. */ }
+    };
+    return () => socket.close();
+  }, []);
+  useEffect(() => {
     if (!snapshot?.symbols?.length || !intelligence?.symbols) return;
     const now = Date.now();
     const slot = Math.floor(now / (5 * 60 * 1000));
@@ -348,6 +369,10 @@ function App() {
   const selected = snapshot?.symbols?.find((item) => item.symbol === selectedSymbol);
   const radarResults = useMemo(() => (snapshot?.symbols || []).map((market) => evaluateMarket(market)), [snapshot]);
   const selectedSignal = radarResults.find((item) => item.symbol === selectedSymbol);
+  const selectedLiquidationClusters = useMemo(() => {
+    const price = snapshot?.symbols?.find((item) => item.symbol === selectedSymbol)?.price;
+    return aggregateLiquidationClusters(liquidationEvents, selectedSymbol, price);
+  }, [liquidationEvents, selectedSymbol, snapshot]);
   const paperPrices = Object.fromEntries((snapshot?.symbols || []).map((market) => [market.symbol, market.price]));
   const paperMetrics = getPaperMetrics(paperState, paperPrices);
   const togglePaper = () => setPaperState((previous) => ({ ...previous, enabled: !previous.enabled }));
@@ -589,6 +614,16 @@ function App() {
         <div className="paper-safety-note">İndirilen mum sayıları: {Object.entries(backtestResult.downloadedCandles).map(([symbol, count]) => symbol + " " + count.toLocaleString("tr-TR")).join(" · ")}. Bu geriye dönük testtir; gelecekteki performansı garanti etmez. Sonuç, stratejinin eşik ve maliyet varsayımlarına bağlıdır.</div>
       </>}
       {!backtestResult && !backtestLoading && !backtestError && <div className="empty-state paper-empty">Henüz geçmiş piyasa verisi üzerinde backtest çalıştırılmadı.</div>}
+    </section>
+    <section className="section-block">
+      <div className="section-heading"><div><div className="eyebrow">BINANCE FORCE ORDER · OBSERVED EVENTS</div><h2>Gerçekleşmiş likidasyon kümeleri</h2></div><span className="muted">Son 24 saat · Bu oturumda gözlemlenen</span></div>
+      <div className="paper-safety-note">Bu bölüm Binance USDⓈ-M forceOrder akışında gerçekleştiği bildirilen zorunlu likidasyonları toplar. Gelecekteki likidasyon seviyelerini veya tüm piyasa pozisyonlarını göstermez. Akış, panel açıkken toplanır; geçmişe dönük eksik veri tamamlanmaz.</div>
+      {selectedLiquidationClusters.available ? <>
+        <div className="analysis-meta">{selectedSymbol} · {selectedLiquidationClusters.observedEvents} gözlemlenmiş olay · Referans fiyat {currency(selectedLiquidationClusters.currentPrice, 2)} USDT</div>
+        <div className="paper-table-wrap"><table className="paper-table"><thead><tr><th>Küme fiyatı</th><th>Fiyata göre</th><th>Toplam nominal</th><th>Long likidasyonu</th><th>Short likidasyonu</th><th>Olay</th></tr></thead><tbody>
+          {selectedLiquidationClusters.clusters.map((cluster, index) => <tr key={selectedSymbol + "-" + index}><td>{currency(cluster.price, 2)}</td><td>{percent(cluster.distancePct, 2)}</td><td>{"$" + formatCompact(cluster.notionalUsd)}</td><td className="negative">{"$" + formatCompact(cluster.longLiquidationsUsd)}</td><td className="positive">{"$" + formatCompact(cluster.shortLiquidationsUsd)}</td><td>{cluster.events}</td></tr>)}
+        </tbody></table></div>
+      </> : <div className="empty-state paper-empty">{selectedLiquidationClusters.reason || "Likidasyon olayı bekleniyor."} Binance akışı bağlandığında yeni olaylar kaydedilecek.</div>}
     </section>
     <section className="panel paper-panel">
       <div className="section-heading"><div><div className="eyebrow">SIMULATED EXECUTION ENGINE</div><h2>Paper trading masası</h2></div><span className="decision-chip signal-wait">GERÇEK PARA YOK</span></div>
