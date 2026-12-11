@@ -5,7 +5,7 @@ const MAX_AGE = {
   openInterest: 5 * 60 * 60 * 1000,
   taker: 5 * 60 * 60 * 1000,
   longShort: 5 * 60 * 60 * 1000,
-  funding: 24 * 60 * 60 * 1000
+  funding: 16 * 60 * 60 * 1000
 };
 const finite = (value) => typeof value === "number" && Number.isFinite(value);
 
@@ -45,11 +45,20 @@ export function getDerivativesContextAt(history, timestamp) {
     : null;
   const oiValue = Number(oi?.sumOpenInterestValue);
   const previousOiValue = Number(previousOi?.sumOpenInterestValue);
-  const oiChangePct6h = previousOiValue > 0 && finite(oiValue)
+  const oiChangeWindowHours = previousOi?.timestamp != null && finite(latestOiTime)
+    ? (latestOiTime - previousOi.timestamp) / (60 * 60 * 1000)
+    : null;
+  const oiChangePct6h = previousOiValue > 0 && finite(oiValue) &&
+    finite(oiChangeWindowHours) && oiChangeWindowHours >= 4 && oiChangeWindowHours <= 8
     ? ((oiValue / previousOiValue) - 1) * 100
     : null;
   const takerRatio = Number(taker?.buySellRatio);
-  const globalRatio = Number(longShort?.longShortRatio);
+  const longAccount = Number(longShort?.longAccount);
+  const shortAccount = Number(longShort?.shortAccount);
+  const reportedRatio = Number(longShort?.longShortRatio);
+  const globalRatio = longAccount > 0 && shortAccount > 0
+    ? longAccount / shortAccount
+    : reportedRatio;
   const fundingRate = Number(funding?.fundingRate);
   const ages = {
     openInterestMs: finite(oi?.timestamp) ? timestamp - oi.timestamp : null,
@@ -71,6 +80,7 @@ export function getDerivativesContextAt(history, timestamp) {
     period: "2h",
     openInterestValue: finite(oiValue) ? oiValue : null,
     oiChangePct6h: finite(oiChangePct6h) ? oiChangePct6h : null,
+    oiChangeWindowHours: finite(oiChangeWindowHours) ? oiChangeWindowHours : null,
     takerBuySellRatio: finite(takerRatio) ? takerRatio : null,
     buyVolume: Number.isFinite(Number(taker?.buyVol)) ? Number(taker.buyVol) : null,
     sellVolume: Number.isFinite(Number(taker?.sellVol)) ? Number(taker.sellVol) : null,
