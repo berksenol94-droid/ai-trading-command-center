@@ -2,7 +2,7 @@
 
 ## Non-negotiable limits
 
-- This project is paper trading only.
+- This project is paper trading only. Paper automation starts OFF and requires an explicit dashboard action.
 - No real order endpoints, signed Binance requests, transfers or withdrawals.
 - Never store Binance API secrets in the app.
 - Gemini API key is server-side only and read from GEMINI_API_KEY.
@@ -21,6 +21,7 @@ Block new simulated positions when:
 - Reward/risk after estimated fees and slippage is below policy.
 - Daily loss limit has been reached.
 - Local persistence is unavailable.
+- Net reward/risk after estimated fees and slippage is below 2.0.
 - AI output fails schema validation or conflicts with deterministic checks.
 
 ## Initial paper defaults
@@ -29,10 +30,15 @@ Block new simulated positions when:
 - Per-trade risk: 0.5% of current simulated equity.
 - Daily stop: 1.5% of session-start simulated equity.
 - Simulation leverage cap: 3x.
-- Minimum gross reward/risk target: 2.0, evaluated after estimated fees/slippage.
+- Minimum net reward/risk: 2.0 after estimated fees and slippage.
+- Estimated fees: 0.04% per fill; estimated slippage: 0.02% per fill (simulation assumptions only).
 - No averaging down.
 - No martingale.
 - No duplicate position for the same strategy/symbol/timeframe.
+
+- The paper engine uses closed 5m candles and conservative stop-first handling when stop and target are touched in the same candle.
+- TP1 closes half and moves the remaining stop to entry; TP2 closes the remainder.
+- The browser must remain open for the 30-second refresh loop. Browser-local storage is not a durable server ledger.
 
 These are test defaults, not evidence of profitability.
 
