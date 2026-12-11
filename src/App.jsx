@@ -404,13 +404,14 @@ function App() {
       {selectedSignal.tradePlan && <div className="plan-grid"><Metric label="REFERANS GİRİŞ" value={currency(selectedSignal.tradePlan.entry, 2)} /><Metric label="STOP REFERANSI" value={currency(selectedSignal.tradePlan.stop, 2)} /><Metric label="HEDEF 1" value={currency(selectedSignal.tradePlan.target1, 2)} /><Metric label="HEDEF 2" value={currency(selectedSignal.tradePlan.target2, 2)} /></div>}
     </section>}
     <section className="panel backtest-panel">
-      <div className="section-heading"><div><div className="eyebrow">HISTORICAL STRATEGY VALIDATION</div><h2>30 günlük geçmiş simülasyonu</h2></div><span className="decision-chip signal-wait">SADECE SANAL TEST</span></div>
+      <div className="section-heading"><div><div className="eyebrow">HISTORICAL STRATEGY VALIDATION</div><h2>30 günlük strateji karşılaştırması</h2></div><span className="decision-chip signal-wait">SADECE SANAL TEST</span></div>
       <p className="paper-safety-note">İki model de Binance USDⓈ-M geçmiş 5 dakikalık mumlarında çalışır. B modeli ayrıca 2 saatlik OI, funding, taker alım/satım ve genel long/short hesap oranını kullanır. Sinyal kapanmış veride hesaplanır, giriş bir sonraki mumun açılışında simüle edilir. Komisyon, kayma, %0,5 risk, günlük %1,5 zarar kilidi ve 3x portföy tavanı uygulanır. Tarihsel gerçek likidasyon fiyat kümeleri Binance kamuya açık geçmiş API'sinde bulunmadığından bunlar gerçek fiyat seviyeleri gibi sunulmaz.</p>
-      <div className="paper-toolbar"><div><strong>Test aralığı: son 30 gün</strong><small>İndikatörler için ayrıca 15 günlük ısınma verisi indirilir. Gerçek emir gönderilmez.</small></div><div className="paper-actions"><button className="primary-button" onClick={executeHistoricalBacktest} disabled={backtestLoading}>{backtestLoading ? "Geçmiş veriler alınıyor ve test ediliyor…" : "30 günlük simülasyonu çalıştır"}</button></div></div>
+      <div className="paper-toolbar"><div><strong>Test aralığı: son 30 gün</strong><small>İndikatörler için ayrıca 15 günlük ısınma verisi indirilir. Gerçek emir gönderilmez.</small></div><div className="paper-actions"><button className="primary-button" onClick={executeHistoricalBacktest} disabled={backtestLoading}>{backtestLoading ? "Geçmiş veriler alınıyor ve test ediliyor…" : "İki stratejiyi 30 gün karşılaştır"}</button></div></div>
       {backtestError && <div className="alert error-alert">{backtestError}</div>}
       {backtestLoading && <div className="notice">BTC, ETH ve SOL için 5 dakikalık mumlar ile 2 saatlik OI, funding, taker ve global long/short geçmişi indiriliyor. İki strateji aynı veri üzerinde karşılaştırılıyor; sekmeyi kapatmayın.</div>}
       {backtestResult && <>
         <div className="analysis-meta">{backtestResult.dataSource} · {dateLabel(backtestResult.period.start)} – {dateLabel(backtestResult.period.end)} · Her varlıkta {backtestResult.period.candlesPerSymbol.toLocaleString("tr-TR")} ortak mum</div>
+        <div className="analysis-meta">2 saatlik geçmiş: {Object.entries(derivativesBacktestResult?.derivativesData || {}).map(([symbol, rows]) => symbol.replace("USDT", "") + " OI " + rows.openInterestRows + " · Taker " + rows.takerFlowRows + " · L/S " + rows.globalLongShortRows + " · Funding " + rows.fundingRows).join(" | ")}</div>
         {derivativesBacktestResult && <div className="model-comparison-section">
           <div className="paper-subheading"><strong>Strateji karşılaştırması</strong><span>Aynı fiyat verisi · aynı risk · aynı maliyet</span></div>
           <div className="model-comparison">
@@ -516,7 +517,7 @@ function App() {
       {aiError && <div className="alert error-alert">{aiError}</div>}
       {analysis && <div className="analysis-result"><div className="analysis-meta">MODEL: {analysis.model} <span>·</span> {new Date(analysis.generatedAt).toLocaleString("tr-TR")}</div><div className="analysis-text">{analysis.commentary}</div><div className="analysis-footnote">Bu çıktı yalnızca piyasa yorumu niteliğindedir. Otomatik veya gerçek emir yetkisi yoktur.</div></div>}
     </section>
-    <footer className="footer"><span>AI TRADING COMMAND CENTER <b>v0.4.0</b></span><span>Paper simulation only · No live execution</span></footer>
+    <footer className="footer"><span>AI TRADING COMMAND CENTER <b>v0.5.0</b></span><span>Paper simulation only · No live execution</span></footer>
   </main>;
 }
 export default App;
