@@ -2,6 +2,7 @@ import { loadMarketIntelligence } from "./marketIntelligence.js";
 
 const allowedSymbols = new Set(["BTCUSDT", "ETHUSDT", "SOLUSDT"]);
 const aiRequestTimes = new Map();
+const intelligenceRequestTimes = new Map();
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -14,13 +15,13 @@ function json(data, status = 200) {
   });
 }
 
-function rateLimited(request) {
+function rateLimited(request, bucket, limit) {
   const key = request.headers.get("cf-connecting-ip") || "unknown";
   const now = Date.now();
-  const recent = (aiRequestTimes.get(key) || []).filter((time) => now - time < 60_000);
-  if (recent.length >= 5) return true;
+  const recent = (bucket.get(key) || []).filter((time) => now - time < 60_000);
+  if (recent.length >= limit) return true;
   recent.push(now);
-  aiRequestTimes.set(key, recent);
+  bucket.set(key, recent);
   return false;
 }
 
@@ -110,6 +111,9 @@ export default {
     }
 
     if (url.pathname === "/api/intelligence" && request.method === "GET") {
+      if (rateLimited(request, intelligenceRequestTimes, 10)) {
+        return json({ error: "INTELLIGENCE_RATE_LIMITED", message: "Piyasa istihbaratı yenileme sınırına ulaşıldı. Bir dakika sonra tekrar dene." }, 429);
+      }
       try {
         const snapshot = await loadMarketIntelligence(env);
         return new Response(JSON.stringify(snapshot), {
@@ -136,7 +140,7 @@ export default {
     }
 
     if (url.pathname === "/api/ai/analyze" && request.method === "POST") {
-      if (rateLimited(request)) {
+      if (rateLimited(request, aiRequestTimes, 5)) {
         return json({ error: "RATE_LIMITED", message: "AI analiz sınırına ulaşıldı. Bir dakika sonra tekrar dene." }, 429);
       }
       let body;
