@@ -6,7 +6,8 @@ export const PAPER_DEFAULTS = Object.freeze({
   feeRate: 0.0004,
   slippageRate: 0.0002,
   maxDataAgeMs: 10 * 60 * 1000,
-  maxOpenPositions: 3
+  maxOpenPositions: 3,
+  minNetRewardRisk: 2
 });
 
 const round = (value, digits = 8) => Number(Number(value).toFixed(digits));
@@ -165,7 +166,14 @@ function openPosition(state, market, signal, now) {
     : entryPrice * (1 - state.settings.slippageRate);
   const notional = fill * qty;
   const entryFee = notional * state.settings.feeRate;
-  if (notional > metrics.equity * state.settings.maxLeverage || entryFee >= state.balance) return;
+  const estimatedRisk = stopDistance + entryPrice * state.settings.feeRate + plan.stop * state.settings.feeRate
+    + entryPrice * state.settings.slippageRate + plan.stop * state.settings.slippageRate;
+  const rewardDistance = Math.abs(plan.target2 - entryPrice);
+  const estimatedReward = rewardDistance - entryPrice * state.settings.feeRate - plan.target2 * state.settings.feeRate
+    - entryPrice * state.settings.slippageRate - plan.target2 * state.settings.slippageRate;
+  const netRewardRisk = estimatedRisk > 0 ? estimatedReward / estimatedRisk : 0;
+  if (notional > metrics.equity * state.settings.maxLeverage || entryFee >= state.balance
+    || netRewardRisk < state.settings.minNetRewardRisk) return;
   const id = cryptoId();
   const trade = {
     id, symbol: market.symbol, side, status: "OPEN",
@@ -173,7 +181,7 @@ function openPosition(state, market, signal, now) {
     entryPrice: round(fill, 8), initialQty: round(qty, 10),
     notional: round(notional, 4), leverage: round(notional / metrics.equity, 3),
     stop: round(plan.stop, 8), target1: round(plan.target1, 8), target2: round(plan.target2, 8),
-    riskBudget: round(riskBudget, 4), entryFee: round(entryFee, 6),
+    riskBudget: round(riskBudget, 4), entryFee: round(entryFee, 6), netRewardRisk: round(netRewardRisk, 3),
     netPnl: round(-entryFee, 6), partialExits: [], strategyVersion: signal.strategyVersion
   };
   state.balance -= entryFee;
@@ -200,7 +208,13 @@ export function processPaperSnapshot(previousState, markets, signals, now = Date
   const marketBySymbol = Object.fromEntries(markets.map((market) => [market.symbol, market]));
   for (const position of [...state.positions]) {
     const market = marketBySymbol[position.symbol];
-    if (market) updateOpenPosition(state, position, market);
+    if (market) {
+      const candle = getLastCandle(market);
+      updateOpenPosition(state, position, market);
+      if (candle && !state.positions.some((item) => item.id === position.id)) {
+        state.lastProcessed[position.symbol] = candle.closeTime;
+      }
+    }
   }
 
   if (state.enabled) {
