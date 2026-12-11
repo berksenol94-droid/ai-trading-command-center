@@ -284,7 +284,7 @@ export function runBacktest({
     const fixedLeverageMode = settings.positionSizingMode === "FIXED_PER_POSITION_LEVERAGE";
     // In fixed-leverage comparison mode, each position targets equity × targetLeverage.
     // The cap is applied per position; up to maxOpenPositions may be open concurrently.
-    const portfolioExposureCap = equity * settings.maxLeverage * settings.maxOpenPositions;
+    const portfolioExposureCap = equity * settings.maxLeverage * (fixedLeverageMode ? settings.maxOpenPositions : 1);
     const availableNotional = Math.max(0, portfolioExposureCap - usedNotional);
     const riskQty = riskBudget / riskPerUnit;
     const desiredNotional = fixedLeverageMode
