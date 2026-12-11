@@ -40,9 +40,16 @@ async function analyzeWithGemini(market, env) {
   const prompt = [
     "Sen temkinli bir kripto piyasa analistisin. Bu yalnızca eğitim amaçlı analiz ve kâğıt işlem panelidir.",
     "Yalnızca aşağıdaki herkese açık piyasa verisini yorumla. Kesinlik iddiasında bulunma, veri uydurma ve finansal tavsiye verme.",
-    "Türkçe ve kısa olarak şu başlıkları kullan: Genel görünüm, Teknik sinyaller, Riskler, Sonuç.",
-    "Sonuç LONG BIAS, SHORT BIAS veya WAIT seçeneklerinden biri olmalı. Bu yorum emir yetkisi vermez ve işlem yapamaz.",
-    "Göstergeler çelişiyorsa veya veri yetersizse bunu açıkça belirt.",
+    "Türkçe, başlıklı ve kanıta dayalı bir analiz yaz. Şu bölümleri mutlaka sırayla kullan:",
+    "1) Piyasa rejimi ve ana yön: 4h ve 1h yönünü ayrı ayrı değerlendir; uyum veya çatışmayı belirt.",
+    "2) Çoklu zaman dilimi: 4h, 1h, 15m ve 5m verilerinin her birinde EMA20/EMA50 ve RSI değerlerini yorumla.",
+    "3) Momentum ve volatilite: MACD, RSI, ATR ve VWAP verilerinin desteklediği ve desteklemediği noktaları açıkla.",
+    "4) Destek/direnç: Verilen seviyeleri mevcut fiyatla karşılaştır; veri yoksa seviye uydurma.",
+    "5) İşlem senaryoları: LONG ve SHORT için ayrı ayrı hangi teyitlerin gerektiğini yaz. Teyit yoksa giriş önermeyip WAIT de.",
+    "6) Riskler ve geçersizleşme: Hangi koşulda senaryonun bozulacağını belirt.",
+    "7) Son karar: LONG BIAS, SHORT BIAS veya WAIT. Kararın arkasında en az 3 somut veri noktası göster.",
+    "Eksik veya çelişkili veriyi açıkça belirt. Giriş, stop veya hedef fiyatı hesaplamak için yeterli veri yoksa sayı üretme.",
+    "Bu yorum emir yetkisi vermez ve işlem yapamaz.",
     "PUBLIC MARKET SNAPSHOT:",
     JSON.stringify(selected)
   ].join("\\n\\n");
