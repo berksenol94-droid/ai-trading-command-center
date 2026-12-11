@@ -2,7 +2,7 @@
 
 A safety-first cryptocurrency market analysis dashboard with Gemini-assisted commentary.
 
-## Current release: 0.1.0
+## Current release: 0.2.0
 
 The first application slice includes:
 - React dashboard for BTCUSDT, ETHUSDT and SOLUSDT.
@@ -10,13 +10,14 @@ The first application slice includes:
 - Closed-candle analysis on 5m, 15m, 1h and 4h timeframes.
 - EMA 20/50, RSI 14, MACD, ATR 14, VWAP and pivot reference levels.
 - Server-side Gemini market commentary using the Interactions API.
-- Responsive dark dashboard and indicator unit tests.
+- Responsive dashboard with deterministic multi-timeframe signal radar.
+- Browser-local paper trading ledger with automatic simulated entries, partial take-profit, stop management, fee/slippage estimates, daily loss lock, journal and performance metrics.
 - Production Dockerfile for cloud deployment.
 
 ## Important safety boundaries
 
-- Analysis-only mode. A paper-trading simulator is planned but is not included in this first release.
-- Real order execution is not implemented.
+- Paper mode only. Simulated positions use a browser-local ledger; they are not exchange positions and are not synchronized across devices.
+- Real order execution is not implemented and no Binance private account connection exists.
 - No Binance private account endpoints, signatures, API secrets, transfers or withdrawals.
 - The app does not need a Binance API key.
 - Gemini receives only public market-derived data, never private account data.
@@ -68,12 +69,23 @@ The Vite development server proxies /api requests to the Node API on port 3000.
 
 See docs/DEPLOYMENT.md. A real Gemini key belongs in the host's server-side Variables / Secrets panel, never in GitHub or browser code.
 
-## Roadmap
+## Paper trading behavior
 
-1. Paper-trading ledger with deterministic sizing, fees and slippage.
-2. Stop / target simulation and daily risk limits.
-3. Position history, PnL, drawdown, audit history and replayable market snapshots.
-4. Better market-structure and signal validation.
-5. Deployment hardening, monitoring and expanded tests.
+- Starting simulated balance: 100 USDT; paper automation is OFF until manually enabled in the dashboard.
+- Position risk budget: 0.5% of simulated equity; leverage cap: 3x; daily loss lock: 1.5% of day-start equity.
+- Entry and exit estimates include configurable fee and slippage assumptions.
+- The engine requires at least 2.0 net reward/risk after estimated costs, and uses conservative stop-first handling when stop and target are touched in the same candle.
+- TP1 closes half the position and moves the remaining stop to entry; TP2 closes the remainder.
+- Trades, partial exits, events and metrics are stored in this browser's localStorage. Clearing browser data resets the paper ledger.
+- The browser must remain open for the 30-second market refresh loop to run. This release is not a 24/7 server-side trading process.
+
+## Roadmap before any Binance private connection
+
+1. Observe paper results across varied market regimes and validate the strategy out of sample.
+2. Add server-side persistent storage and scheduled market monitoring if unattended operation is required.
+3. Add market microstructure data, spread checks and exchange filter validation.
+4. Perform security review and a separate explicit approval process before considering exchange connectivity.
+
+Never add API keys, exchange secrets, account identifiers or personal data to this repository.
 
 Never add API keys, exchange secrets, account identifiers or personal data to this repository.
