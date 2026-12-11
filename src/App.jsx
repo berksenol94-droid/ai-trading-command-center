@@ -305,11 +305,11 @@ function App() {
           const liquidations = item.coinmarketcap?.liquidations;
           return [symbol, {
             price: market?.price ?? null,
-            binanceBook: market?.binanceBook ? {
-              spreadPct: market.binanceBook.spreadPct,
-              bidDepth10Usd: market.binanceBook.bidDepth10Usd,
-              askDepth10Usd: market.binanceBook.askDepth10Usd,
-              depthImbalance: market.binanceBook.depthImbalance
+            binanceBook: liveMarket?.binanceBook ? {
+              spreadPct: liveMarket.binanceBook.spreadPct,
+              bidDepth10Usd: liveMarket.binanceBook.bidDepth10Usd,
+              askDepth10Usd: liveMarket.binanceBook.askDepth10Usd,
+              depthImbalance: liveMarket.binanceBook.depthImbalance
             } : null,
             coinGecko: item.coingecko ? {
               change24hPct: item.coingecko.change24hPct,
@@ -465,6 +465,7 @@ function App() {
         <table className="intel-table">
           <thead><tr><th>Varlık</th><th>CoinGecko · 24s değişim</th><th>Global hacim</th><th>CMC · Binance OI</th><th>Funding</th><th>Likidasyon · 1s (Long / Short)</th><th>Crypto.com · Emir baskısı</th><th>Binance · Emir baskısı</th></tr></thead>
           <tbody>{SYMBOLS.map((symbol) => {
+            const liveMarket = snapshot?.symbols?.find((candidate) => candidate.symbol === symbol);
             const item = intelligence?.symbols?.[symbol];
             const cg = item?.coingecko;
             const cmc = item?.coinmarketcap;
@@ -479,7 +480,7 @@ function App() {
               <td>{derivatives?.fundingRate == null ? "—" : percent(derivatives.fundingRate * 100, 4)}</td>
               <td><span className="positive">{liquidation?.long1hUsd == null ? "—" : "$" + formatCompact(liquidation.long1hUsd)}</span><small className="negative">{liquidation?.short1hUsd == null ? "—" : "$" + formatCompact(liquidation.short1hUsd)}</small></td>
               <td><span className={book?.depthImbalance > 0 ? "positive" : book?.depthImbalance < 0 ? "negative" : ""}>{book?.depthImbalance == null ? "—" : percent(book.depthImbalance * 100, 1)}</span><small>{book?.spreadPct == null ? "Emir defteri yok" : "Spread " + percent(book.spreadPct, 3) + " · " + book.instrument}</small></td>
-              <td><span className={market?.binanceBook?.depthImbalance > 0 ? "positive" : market?.binanceBook?.depthImbalance < 0 ? "negative" : ""}>{market?.binanceBook?.depthImbalance == null ? "—" : percent(market.binanceBook.depthImbalance * 100, 1)}</span><small>{market?.binanceBook?.spreadPct == null ? "Binance depth yok" : "Spread " + percent(market.binanceBook.spreadPct, 3) + " · 10 kademe"}</small></td>
+              <td><span className={liveMarket?.binanceBook?.depthImbalance > 0 ? "positive" : liveMarket?.binanceBook?.depthImbalance < 0 ? "negative" : ""}>{liveMarket?.binanceBook?.depthImbalance == null ? "—" : percent(liveMarket.binanceBook.depthImbalance * 100, 1)}</span><small>{liveMarket?.binanceBook?.spreadPct == null ? "Binance depth yok" : "Spread " + percent(liveMarket.binanceBook.spreadPct, 3) + " · 10 kademe"}</small></td>
             </tr>;
           })}</tbody>
         </table>
