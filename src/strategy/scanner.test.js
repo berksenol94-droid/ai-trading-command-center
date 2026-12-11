@@ -32,6 +32,12 @@ test("incomplete data fails closed to WAIT", () => {
   assert.equal(result.tradePlan, null);
 });
 
+test("null options use the default score threshold", () => {
+  const result = evaluateMarket(market(1), null);
+  assert.equal(result.decision, "LONG");
+  assert.ok(result.score >= 65);
+});
+
 test("aligned bullish structure can create a LONG paper candidate", () => {
   const result = evaluateMarket(market(1));
   assert.equal(result.decision, "LONG");
