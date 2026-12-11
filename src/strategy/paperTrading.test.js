@@ -7,7 +7,7 @@ function market(symbol="BTCUSDT", price=100, time=Date.now()) {
 }
 function signal(symbol="BTCUSDT", decision="LONG", entry=100) {
   const stop = decision === "LONG" ? entry - 1 : entry + 1;
-  return { symbol, decision, strategyVersion:"0.1.0", tradePlan: { entry, stop, target1: decision === "LONG" ? entry + 1.5 : entry - 1.5, target2: decision === "LONG" ? entry + 2 : entry - 2 } };
+  return { symbol, decision, strategyVersion:"0.1.0", tradePlan: { entry, stop, target1: decision === "LONG" ? entry + 1.5 : entry - 1.5, target2: decision === "LONG" ? entry + 2.5 : entry - 2.5 } };
 }
 
 test("paper mode starts paused with 100 USDT and no positions", () => {
