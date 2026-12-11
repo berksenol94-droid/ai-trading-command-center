@@ -45,7 +45,7 @@ test("large downside candle with lower wick and improving MACD is rebound watch,
 });
 
 test("open or future daily candle is excluded", () => {
-  const candles = series(40, () => ({ open:100, high:101, low:99, close:100 }));
+  const candles = series(35, () => ({ open:100, high:101, low:99, close:100 }));
   candles[candles.length - 1].closeTime = Date.now() + 86400000;
   const result = analyzeDailyStructure(candles);
   assert.equal(result.status, "DATA_INCOMPLETE");
