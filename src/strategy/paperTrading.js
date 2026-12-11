@@ -212,6 +212,7 @@ function openPosition(state, market, signal, now) {
 
 export function processPaperSnapshot(previousState, markets, signals, now = Date.now()) {
   const state = structuredClone(previousState);
+  state.settings.maxOpenPositions = Math.min(2, Math.max(1, Number(state.settings.maxOpenPositions) || 2));
   const today = dayKey(now);
   if (state.day !== today) {
     state.day = today;
