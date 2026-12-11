@@ -109,3 +109,55 @@ test("stop gap uses the worse candle open instead of the stop price", () => {
   assert.ok(result.trades[0].exitPrice < 99);
   assert.equal(result.metrics.byExitReason.STOP_GAP.trades, 1);
 });
+
+
+test("fixed per-position leverage mode actually scales notional and net results", () => {
+  const candles = [
+    candle(0),
+    candle(1),
+    candle(2, { open: 100, high: 102.8, low: 100.1, close: 102.5 }),
+    candle(3, { open: 103, high: 103.2, low: 102.8, close: 103 })
+  ];
+  const common = {
+    candlesBySymbol: { BTCUSDT: candles },
+    startTime: candles[1].closeTime,
+    endTime: candles[3].closeTime,
+    evaluator: longEvaluator
+  };
+  const run = (leverage) => runBacktest({
+    ...common,
+    settings: {
+      startingBalance: 100,
+      maxLeverage: leverage,
+      targetLeverage: leverage,
+      positionSizingMode: "FIXED_PER_POSITION_LEVERAGE"
+    }
+  });
+  const threeX = run(3);
+  const tenX = run(10);
+  assert.equal(threeX.trades.length, 1);
+  assert.equal(tenX.trades.length, 1);
+  assert.ok(threeX.trades[0].leverage > 2.9 && threeX.trades[0].leverage <= 3);
+  assert.ok(tenX.trades[0].leverage > 9.9 && tenX.trades[0].leverage <= 10);
+  assert.ok(tenX.trades[0].notional > threeX.trades[0].notional * 3);
+  assert.notEqual(tenX.metrics.netPnl, threeX.metrics.netPnl);
+  assert.ok(tenX.trades[0].estimatedRiskPctOfEquity > threeX.trades[0].estimatedRiskPctOfEquity);
+});
+
+test("risk-budget sizing remains the default and preserves the configured risk budget", () => {
+  const candles = [
+    candle(0),
+    candle(1),
+    candle(2, { open: 100, high: 102.8, low: 100.1, close: 102.5 }),
+    candle(3, { open: 103, high: 103.2, low: 102.8, close: 103 })
+  ];
+  const result = runBacktest({
+    candlesBySymbol: { BTCUSDT: candles },
+    startTime: candles[1].closeTime,
+    endTime: candles[3].closeTime,
+    evaluator: longEvaluator
+  });
+  assert.equal(result.trades.length, 1);
+  assert.equal(result.trades[0].sizingMode, "RISK_BUDGET");
+  assert.ok(result.trades[0].estimatedCashRisk <= result.trades[0].riskBudget + 0.0001);
+});
