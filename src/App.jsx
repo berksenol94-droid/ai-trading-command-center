@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { calculateIndicators } from "../server/indicators.js";
+import { evaluateMarket } from "./strategy/scanner.js";
 
 const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
 const currency = (value, digits = 2) =>
@@ -20,6 +21,8 @@ function PriceChart({ candles = [] }) {
 }
 function Metric({ label, value, hint }) { return <div className="metric"><span className="metric-label">{label}</span><strong>{value}</strong>{hint && <small>{hint}</small>}</div>; }
 function trendLabel(trend) { if (trend === "UP") return "Yukarı"; if (trend === "DOWN") return "Aşağı"; if (trend === "FLAT") return "Yatay"; return "Belirsiz"; }
+function decisionLabel(decision) { return decision === "LONG" ? "ALIM ADAYI" : decision === "SHORT" ? "SATIŞ ADAYI" : "BEKLE"; }
+function decisionClass(decision) { return decision === "LONG" ? "signal-long" : decision === "SHORT" ? "signal-short" : "signal-wait"; }
 
 function App() {
   const [snapshot, setSnapshot] = useState(null);
@@ -87,6 +90,8 @@ function App() {
   }, [loadMarket, loadHealth]);
 
   const selected = snapshot?.symbols?.find((item) => item.symbol === selectedSymbol);
+  const radarResults = useMemo(() => (snapshot?.symbols || []).map((market) => evaluateMarket(market)), [snapshot]);
+  const selectedSignal = radarResults.find((item) => item.symbol === selectedSymbol);
   const runAnalysis = async () => {
     setAiLoading(true); setAiError(""); setAnalysis(null);
     try {
@@ -112,6 +117,26 @@ function App() {
         <div className="card-bottom"><span>1s trend</span><span className={"trend " + (item?.trend1h === "UP" ? "up" : item?.trend1h === "DOWN" ? "down" : "")}>{item ? trendLabel(item.trend1h) : "—"}</span></div>
       </button>;
     })}</div></section>
+    <section className="section-block radar-section">
+      <div className="section-heading"><div><div className="eyebrow">DETERMINISTIC STRATEGY SCANNER · v0.1.0</div><h2>Fırsat radarı</h2></div><span className="muted">Çoklu zaman dilimi · deneysel paper sinyali</span></div>
+      <div className="radar-grid">{radarResults.length ? radarResults.map((signal) => (
+        <button key={signal.symbol} className={"radar-card " + (selectedSymbol === signal.symbol ? "radar-active " : "") + decisionClass(signal.decision)} onClick={() => { setSelectedSymbol(signal.symbol); setAnalysis(null); setAiError(""); }}>
+          <div className="radar-card-top"><strong>{signal.symbol.replace("USDT", "")}<small>/ USDT</small></strong><span className={"decision-chip " + decisionClass(signal.decision)}>{decisionLabel(signal.decision)}</span></div>
+          <div className="score-line"><span>Sinyal skoru</span><strong>{signal.score > 0 ? "+" : ""}{signal.score}</strong></div>
+          <div className="score-track"><i style={{ width: Math.min(100, Math.abs(signal.score)) + "%" }} /></div>
+          <div className="radar-reason">{signal.reasons.slice(0, 3).join(" · ") || "Yeterli teyit yok."}</div>
+          {signal.tradePlan && <div className="radar-levels"><span>Giriş <b>{currency(signal.tradePlan.entry, 2)}</b></span><span>Stop <b>{currency(signal.tradePlan.stop, 2)}</b></span><span>Hedef 1 <b>{currency(signal.tradePlan.target1, 2)}</b></span></div>}
+          <small className="radar-status">{signal.status === "DATA_INCOMPLETE" ? "VERİ EKSİK" : "ARAŞTIRMA SİNYALİ · EMİR DEĞİL"}</small>
+        </button>
+      )) : <div className="empty-state">Radar için piyasa verileri bekleniyor…</div>}</div>
+      <div className="radar-disclaimer">Bu tarayıcı teknik kurallara göre aday üretir; başarı oranı henüz ölçülmemiştir. İşlem açmaz, bakiye kullanmaz ve gerçek emir göndermez.</div>
+    </section>
+    {selectedSignal && <section className="panel signal-detail">
+      <div className="section-heading"><div><div className="eyebrow">SELECTED STRATEGY OUTPUT</div><h2>{selectedSymbol} · Karar gerekçesi</h2></div><span className={"decision-chip " + decisionClass(selectedSignal.decision)}>{decisionLabel(selectedSignal.decision)}</span></div>
+      <div className="signal-reasons">{selectedSignal.reasons.map((reason, index) => <div key={index}>{reason}</div>)}</div>
+      <p className="signal-invalidation"><strong>Senaryo geçersizliği:</strong> {selectedSignal.invalidation}</p>
+      {selectedSignal.tradePlan && <div className="plan-grid"><Metric label="REFERANS GİRİŞ" value={currency(selectedSignal.tradePlan.entry, 2)} /><Metric label="STOP REFERANSI" value={currency(selectedSignal.tradePlan.stop, 2)} /><Metric label="HEDEF 1" value={currency(selectedSignal.tradePlan.target1, 2)} /><Metric label="HEDEF 2" value={currency(selectedSignal.tradePlan.target2, 2)} /></div>}
+    </section>}
     <section className="detail-layout">
       <div className="panel main-panel"><div className="section-heading compact"><div><div className="eyebrow">ASSET DETAIL / 5M</div><h2>{selectedSymbol.replace("USDT", "")}<span className="heading-muted"> / USDT</span></h2></div><span className="live-tag"><i className="pulse-dot" /> CLOSED CANDLES</span></div>
         {selected ? <><div className="price-line"><strong>{currency(selected.price, selected.price < 10 ? 4 : 2)}</strong><span>USDT</span></div><PriceChart candles={selected.candles} /><div className="metrics-grid">
