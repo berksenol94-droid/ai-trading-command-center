@@ -405,12 +405,46 @@ function App() {
     </section>}
     <section className="panel backtest-panel">
       <div className="section-heading"><div><div className="eyebrow">HISTORICAL STRATEGY VALIDATION</div><h2>30 günlük geçmiş simülasyonu</h2></div><span className="decision-chip signal-wait">SADECE SANAL TEST</span></div>
-      <p className="paper-safety-note">Strateji, Binance USDⓈ-M geçmiş 5 dakikalık mumlarında çalıştırılır. Sinyal kapanmış mumda hesaplanır, giriş bir sonraki mumun açılışından yapılır. Komisyon, kayma, %0,5 risk, günlük %1,5 zarar kilidi ve 3x portföy kaldıraç tavanı simüle edilir. Mum içinde stop ve hedef birlikte görülürse stop önce kabul edilir.</p>
+      <p className="paper-safety-note">İki model de Binance USDⓈ-M geçmiş 5 dakikalık mumlarında çalışır. B modeli ayrıca 2 saatlik OI, funding, taker alım/satım ve genel long/short hesap oranını kullanır. Sinyal kapanmış veride hesaplanır, giriş bir sonraki mumun açılışında simüle edilir. Komisyon, kayma, %0,5 risk, günlük %1,5 zarar kilidi ve 3x portföy tavanı uygulanır. Tarihsel gerçek likidasyon fiyat kümeleri Binance kamuya açık geçmiş API'sinde bulunmadığından bunlar gerçek fiyat seviyeleri gibi sunulmaz.</p>
       <div className="paper-toolbar"><div><strong>Test aralığı: son 30 gün</strong><small>İndikatörler için ayrıca 15 günlük ısınma verisi indirilir. Gerçek emir gönderilmez.</small></div><div className="paper-actions"><button className="primary-button" onClick={executeHistoricalBacktest} disabled={backtestLoading}>{backtestLoading ? "Geçmiş veriler alınıyor ve test ediliyor…" : "30 günlük simülasyonu çalıştır"}</button></div></div>
       {backtestError && <div className="alert error-alert">{backtestError}</div>}
-      {backtestLoading && <div className="notice">BTC, ETH ve SOL için geçmiş 5 dakikalık mumlar indiriliyor. Test tarayıcıda çalışır; sekmeyi kapatmayın.</div>}
+      {backtestLoading && <div className="notice">BTC, ETH ve SOL için 5 dakikalık mumlar ile 2 saatlik OI, funding, taker ve global long/short geçmişi indiriliyor. İki strateji aynı veri üzerinde karşılaştırılıyor; sekmeyi kapatmayın.</div>}
       {backtestResult && <>
         <div className="analysis-meta">{backtestResult.dataSource} · {dateLabel(backtestResult.period.start)} – {dateLabel(backtestResult.period.end)} · Her varlıkta {backtestResult.period.candlesPerSymbol.toLocaleString("tr-TR")} ortak mum</div>
+        {derivativesBacktestResult && <div className="model-comparison-section">
+          <div className="paper-subheading"><strong>Strateji karşılaştırması</strong><span>Aynı fiyat verisi · aynı risk · aynı maliyet</span></div>
+          <div className="model-comparison">
+            <div className="model-result">
+              <div className="model-result-title">A · Teknik temel strateji</div>
+              <div className="model-result-grid">
+                <Metric label="TEST SONU BAKİYE" value={currency(backtestResult.metrics.endingBalance, 2) + " USDT"} />
+                <Metric label="NET PNL" value={(backtestResult.metrics.netPnl >= 0 ? "+" : "") + currency(backtestResult.metrics.netPnl, 2) + " USDT"} />
+                <Metric label="PROFIT FACTOR" value={currency(backtestResult.metrics.profitFactor, 2)} />
+                <Metric label="MAKS. DÜŞÜŞ" value={currency(backtestResult.metrics.maxDrawdownPct, 2) + "%"} />
+                <Metric label="İŞLEM" value={String(backtestResult.metrics.totalTrades)} />
+                <Metric label="KAZANMA" value={currency(backtestResult.metrics.winRatePct, 1) + "%"} />
+              </div>
+            </div>
+            <div className="model-result enhanced-result">
+              <div className="model-result-title">B · Türev + kalabalık taraf filtresi</div>
+              <div className="model-result-grid">
+                <Metric label="TEST SONU BAKİYE" value={currency(derivativesBacktestResult.metrics.endingBalance, 2) + " USDT"} />
+                <Metric label="NET PNL" value={(derivativesBacktestResult.metrics.netPnl >= 0 ? "+" : "") + currency(derivativesBacktestResult.metrics.netPnl, 2) + " USDT"} />
+                <Metric label="PROFIT FACTOR" value={currency(derivativesBacktestResult.metrics.profitFactor, 2)} />
+                <Metric label="MAKS. DÜŞÜŞ" value={currency(derivativesBacktestResult.metrics.maxDrawdownPct, 2) + "%"} />
+                <Metric label="İŞLEM" value={String(derivativesBacktestResult.metrics.totalTrades)} />
+                <Metric label="KAZANMA" value={currency(derivativesBacktestResult.metrics.winRatePct, 1) + "%"} />
+              </div>
+              <div className="model-diagnostics">
+                <span>Teknik aday: <b>{derivativesBacktestResult.metrics.signalDiagnostics.technicalCandidates}</b></span>
+                <span>Türev teyidi: <b className="positive">{derivativesBacktestResult.metrics.signalDiagnostics.derivativesConfirmed}</b></span>
+                <span>Filtrelenen: <b>{derivativesBacktestResult.metrics.signalDiagnostics.derivativesFiltered}</b></span>
+                <span>Eksik veri: <b>{derivativesBacktestResult.metrics.signalDiagnostics.derivativesDataIncomplete}</b></span>
+              </div>
+            </div>
+          </div>
+          <div className="paper-safety-note">B modeli, 2 saatlik tarihsel açık pozisyon, taker alım/satım hacmi ve global long/short hesap oranını; fonlama geçmişini de ek teyit olarak kullanır. Tüm veriler karar mumunun kapanışında mevcut olan son kayıttan alınır. Bu bir gerçek likidasyon fiyat haritası değildir; kalabalık taraf için tarihsel bir vekil (proxy) filtredir.</div>
+        </div>}
         <div className="paper-metrics">
           <Metric label="BAŞLANGIÇ" value={currency(backtestResult.metrics.startingBalance, 2) + " USDT"} />
           <Metric label="TEST SONU BAKİYE" value={currency(backtestResult.metrics.endingBalance, 2) + " USDT"} />
