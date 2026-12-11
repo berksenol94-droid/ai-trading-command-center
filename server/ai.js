@@ -27,7 +27,8 @@ export async function requestMarketCommentary(market) {
     price: market.price,
     trend1h: market.trend1h,
     trend4h: market.trend4h,
-    indicators: market.timeframes
+    indicators: market.timeframes,
+    marketIntelligence: market.marketIntelligence || null
   };
 
   const prompt = [
@@ -42,6 +43,10 @@ export async function requestMarketCommentary(market) {
     "6) Riskler ve geçersizleşme: state what would invalidate each scenario.",
     "7) Son karar: choose LONG BIAS, SHORT BIAS, or WAIT and cite at least three concrete data points.",
     "State missing or conflicting data explicitly. If there is insufficient data to calculate entry, stop or targets, do not invent prices.",
+    "Treat CoinGecko as aggregated market context, not as the Binance execution price.",
+    "For CoinMarketCap derivatives, state the exchange name. Treat open interest and funding as Binance-specific only when isBinance is true; otherwise label the exchange.",
+    "Crypto.com order-book data belongs to Crypto.com only. Never present it as Binance depth or as a Binance execution spread.",
+    "Market intelligence is a secondary confirmation layer. If a source is missing, stale or contradictory, state that explicitly and do not infer a trade direction from it alone.",
     "This is commentary only and cannot authorize or place a trade. Never describe leverage as safe.",
     "PUBLIC MARKET SNAPSHOT:",
     JSON.stringify(selected)
