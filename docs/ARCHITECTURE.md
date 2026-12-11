@@ -4,7 +4,8 @@
 
 - React + TypeScript client for visualization and controls.
 - Node.js server for secrets, market-data aggregation and Gemini calls.
-- Binance public USDⓈ-M Futures REST/WebSocket data only.
+- Binance public USDⓈ-M Futures REST market data for the primary execution venue.
+- Server-side CoinGecko aggregate market context, CoinMarketCap derivatives/liquidations and Crypto.com public order-book snapshots as separate secondary data sources.
 - Deterministic indicator, support/resistance and risk modules.
 - Paper-trading engine only.
 
@@ -13,11 +14,13 @@
 1. Public exchange streams update normalized market snapshots.
 2. Candles are stored by symbol and timeframe.
 3. Indicators and market structure are calculated deterministically.
-4. At closed-candle boundaries, a compact market snapshot may be sent to Gemini.
-5. Gemini returns schema-validated commentary and a proposed setup.
-6. Local validators reject proposals that violate data freshness, risk, sizing, reward/risk, or market constraints.
-7. The paper engine records simulated fills, fees, slippage and exits.
-8. The UI renders the current position and audit history.
+4. Market intelligence is fetched server-side, normalized and labelled by provider/venue; provider failures are isolated and surfaced to the UI.
+5. The Gemini request may receive the selected asset's secondary market context, with explicit rules not to mislabel another exchange's book as Binance data.
+6. At closed-candle boundaries, a compact market snapshot may be sent to Gemini.
+7. Gemini returns schema-validated commentary and a proposed setup.
+8. Local validators reject proposals that violate data freshness, risk, sizing, reward/risk, or market constraints.
+9. The paper engine records simulated fills, fees, slippage and exits.
+10. The UI renders market intelligence, the current position and audit history.
 
 ## Timeframes
 
@@ -41,3 +44,11 @@ Gemini must not calculate authoritative balances, position quantities, fills, re
 - Persist paper-trade state transactionally.
 - On persistence failure, stop opening positions and expose a visible system fault.
 - Never silently replace missing exchange data with mock values.
+
+## Market-intelligence boundaries
+
+- CoinGecko is aggregate/global market context, not the Binance executable price.
+- CoinMarketCap OI/funding rows are treated as Binance-specific only when the returned exchange slug is `binance`; liquidation figures are aggregated per asset across tracked derivatives venues.
+- Crypto.com order-book snapshots belong to Crypto.com. They must never be described as Binance order-book depth.
+- These feeds are initially contextual and are not added to deterministic signal scores until historical availability, timestamps and out-of-sample predictive value have been validated. Current snapshots must never be injected into historical backtests.
+- Provider polling uses independent caches and missing sources do not fabricate values or stop unrelated providers.
