@@ -2,7 +2,7 @@
 
 A safety-first cryptocurrency market analysis dashboard with Gemini-assisted commentary.
 
-## Current release: 0.2.0
+## Current release: 0.3.0
 
 The first application slice includes:
 - React dashboard for BTCUSDT, ETHUSDT and SOLUSDT.
@@ -11,8 +11,16 @@ The first application slice includes:
 - EMA 20/50, RSI 14, MACD, ATR 14, VWAP and pivot reference levels.
 - Server-side Gemini market commentary using the Interactions API.
 - Responsive dashboard with deterministic multi-timeframe signal radar.
+- 30-day historical backtest for BTCUSDT, ETHUSDT and SOLUSDT, using Binance USDⓈ-M 5m public klines and 15 days of indicator warm-up data.
 - Browser-local paper trading ledger with automatic simulated entries, partial take-profit, stop management, fee/slippage estimates, daily loss lock, journal and performance metrics.
 - Production Dockerfile for cloud deployment.
+
+## Historical backtest (0.3.0)
+
+- The dashboard includes a **Run 30-day simulation** control. It fetches approximately 45 days of 5m public candles from the user's browser: 15 days are reserved for indicator warm-up and the final 30 days are evaluated.
+- Signals are computed using completed candles; simulated entries occur at the following 5m candle open to avoid same-candle lookahead.
+- The simulation applies 0.5% risk per trade, 1.5% daily loss lock, 3x portfolio exposure ceiling, 0.04% fee per fill, 0.02% slippage per fill, a minimum 2.0 net reward/risk filter, and stop-first handling when stop and target are both touched.
+- The GitHub-hosted data run was blocked by Binance HTTP 451 for the runner's region; no historical performance result is claimed until the browser-side test completes using data access available to the user.
 
 ## Important safety boundaries
 
