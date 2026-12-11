@@ -2,9 +2,9 @@
 
 A safety-first cryptocurrency market analysis dashboard with Gemini-assisted commentary.
 
-## Current release: 0.3.1
+## Current release: 0.4.0
 
-The first application slice includes:
+The current application includes:
 - React dashboard for BTCUSDT, ETHUSDT and SOLUSDT.
 - Binance USDⓈ-M public REST market data only.
 - Closed-candle analysis on 5m, 15m, 1h and 4h timeframes.
@@ -12,6 +12,8 @@ The first application slice includes:
 - Server-side Gemini market commentary using the Interactions API.
 - Responsive dashboard with deterministic multi-timeframe signal radar.
 - 30-day historical backtest for BTCUSDT, ETHUSDT and SOLUSDT, using Binance USDⓈ-M 5m public klines and 15 days of indicator warm-up data.
+- Server-side market-intelligence adapters for CoinGecko, CoinMarketCap derivatives/liquidations and Crypto.com public order books.
+- Market-intelligence context is displayed per asset and passed to Gemini commentary with exchange/source labels.
 - Browser-local paper trading ledger with automatic simulated entries, partial take-profit, stop management, fee/slippage estimates, daily loss lock, journal and performance metrics.
 - Production Dockerfile for cloud deployment.
 
@@ -23,6 +25,14 @@ The first application slice includes:
 - If a candle opens beyond a stop level, the backtest models the worse opening price plus adverse slippage. If stop and target are both touched within one candle, stop-first handling is used.
 - Results include breakdowns by symbol, LONG/SHORT direction, exit reason, and absolute signal-score band. These diagnostics help identify weak signal groups rather than optimize against one short sample.
 - The GitHub-hosted data run was blocked by Binance HTTP 451 for the runner's region; no historical performance result is claimed until the browser-side test completes using data access available to the user.
+
+## Market intelligence (0.4.0)
+
+- CoinGecko Demo provides aggregated market context: market cap, rolling 24h volume, and 24h price change. The dashboard requests it no more frequently than every 10 minutes in a warm Worker isolate.
+- CoinMarketCap Basic provides derivatives market pairs (open interest, funding rate and index basis) and per-coin long/short liquidations. The adapter requests three asset derivative lists plus one liquidation summary no more frequently than every 15 minutes in a warm Worker isolate. At one credit per response, the nominal use is about 11,520 credits per 30-day month if continuously active and exclusively using the key; actual plan billing and provider response credit counts remain authoritative.
+- Crypto.com public data is unauthenticated. The app resolves matching BTC/ETH/SOL instruments and reads up to 10 order-book levels. Its book is a Crypto.com venue snapshot, not Binance depth.
+- Provider API keys are used only in the server/Worker. Missing or failing providers degrade independently; the UI shows source status.
+- Market-intelligence data is currently contextual only. It does not change deterministic LONG/SHORT decisions until its historical quality and predictive value can be tested without look-ahead bias.
 
 ## Important safety boundaries
 
@@ -38,7 +48,8 @@ The first application slice includes:
 ## Requirements
 
 - Node.js 22 or newer.
-- A Gemini API key from Google AI Studio for the AI commentary feature. Market data and technical indicators work without it.
+- A Gemini API key from Google AI Studio for AI commentary.
+- Optional free-tier CoinGecko Demo and CoinMarketCap Basic API keys for external market intelligence. Crypto.com public market data requires no API key.
 
 ## Run locally
 
@@ -62,6 +73,8 @@ The Vite development server proxies /api requests to the Node API on port 3000.
 | Name | Purpose |
 | --- | --- |
 | GEMINI_API_KEY | Server-only Google AI Studio key |
+| COINGECKO_DEMO_API_KEY | Optional server-only CoinGecko Demo API key |
+| COINMARKETCAP_API_KEY | Optional server-only CoinMarketCap Basic API key |
 | GEMINI_MODEL | Gemini model identifier; default is gemini-3.8-flash |
 | PORT | API server port; use the hosting provider's injected value |
 
@@ -77,7 +90,7 @@ The Vite development server proxies /api requests to the Node API on port 3000.
 
 ## Cloud deployment
 
-See docs/DEPLOYMENT.md. A real Gemini key belongs in the host's server-side Variables / Secrets panel, never in GitHub or browser code.
+See docs/DEPLOYMENT.md. Gemini, CoinGecko and CoinMarketCap keys belong in the host's server-side Variables / Secrets panel, never in GitHub or browser code.
 
 ## Paper trading behavior
 
