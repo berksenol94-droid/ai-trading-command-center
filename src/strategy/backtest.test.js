@@ -37,7 +37,7 @@ test("entries are filled at the next candle open, not the signal candle close", 
   const candles = [
     candle(0),
     candle(1, { close: 100.2 }),
-    candle(2, { open: 101, high: 102.8, low: 100.5, close: 102.5 }),
+    candle(2, { open: 100.25, high: 102.8, low: 100.1, close: 102.5 }),
     candle(3, { open: 103, high: 103.2, low: 102.8, close: 103 })
   ];
   const result = runBacktest({
@@ -48,8 +48,10 @@ test("entries are filled at the next candle open, not the signal candle close", 
   });
   assert.ok(result.trades.length >= 1);
   assert.equal(result.trades[0].openedAt, candles[2].openTime);
-  assert.ok(result.trades[0].entryPrice > candles[2].open);
-  assert.equal(result.trades[0].exitReason, "TAKE_PROFIT_2");
+  const firstEntry = result.trades.find((trade) => trade.openedAt === candles[2].openTime);
+  assert.ok(firstEntry);
+  assert.ok(firstEntry.entryPrice > candles[2].open);
+  assert.equal(firstEntry.exitReason, "TAKE_PROFIT_2");
 });
 
 test("stop is assumed first when stop and target occur in the same candle", () => {
