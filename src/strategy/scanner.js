@@ -21,7 +21,7 @@ function direction(frame) {
  * This is a research/paper-trading signal, not a probability or live order instruction.
  */
 export function evaluateMarket(market, options = {}) {
-  const threshold = options.threshold ?? 65;
+  const threshold = options?.threshold ?? 65;
   const frames = Object.fromEntries(TIMEFRAMES.map((tf) => [tf, getFrame(market, tf)]));
   const missing = TIMEFRAMES.filter((tf) => !frames[tf]);
   if (missing.length) {
