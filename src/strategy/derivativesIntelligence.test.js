@@ -72,8 +72,10 @@ test("future records are not used before their publication/completion time", () 
   const now = 20 * 60 * 60 * 1000;
   const data = history({ now, taker: 1.2 });
   const beforePeriodEnd = getDerivativesContextAt(data, now - 90 * 60 * 1000);
-  assert.equal(beforePeriodEnd.available, false);
-  assert.equal(beforePeriodEnd.takerBuySellRatio, null);
+  assert.equal(beforePeriodEnd.available, true);
+  assert.ok(beforePeriodEnd.timestamps.taker <= now - 90 * 60 * 1000);
+  assert.ok(beforePeriodEnd.timestamps.globalLongShort <= now - 90 * 60 * 1000);
+  assert.notEqual(beforePeriodEnd.takerBuySellRatio, 1.2);
 });
 
 test("stale or missing derivatives data fails closed", () => {
