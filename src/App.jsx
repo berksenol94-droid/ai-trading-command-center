@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { calculateIndicators } from "../server/indicators.js";
 import { evaluateMarket } from "./strategy/scanner.js";
+import { createPaperState, getPaperMetrics, processPaperSnapshot, closePaperPosition } from "./strategy/paperTrading.js";
 
 const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
 const currency = (value, digits = 2) =>
@@ -34,6 +35,15 @@ function App() {
   const [analysis, setAnalysis] = useState(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState("");
+  const [paperState, setPaperState] = useState(() => {
+    try { const saved = localStorage.getItem("ai-trading-paper-v1"); return saved ? JSON.parse(saved) : createPaperState(); }
+    catch { return createPaperState(); }
+  });
+  const [paperStorageError, setPaperStorageError] = useState("");
+  const [storageReady] = useState(() => {
+    try { const key = "__paper_storage_test__"; localStorage.setItem(key, "1"); localStorage.removeItem(key); return true; }
+    catch { return false; }
+  });
 
   const loadMarket = useCallback(async () => {
     setRefreshing(true);
@@ -69,6 +79,8 @@ function App() {
           timeframes: Object.fromEntries(timeframes.map((tf) => [tf, framesByTime[tf].indicators]))
         };
       }));
+      const nextSignals = symbols.map((market) => evaluateMarket(market));
+      setPaperState((previous) => processPaperSnapshot(previous, symbols, nextSignals, Date.now()));
       setSnapshot({
         source: "Binance USDⓈ-M public market data (browser connection, closed candles)",
         fetchedAt: new Date().toISOString(),
@@ -84,6 +96,10 @@ function App() {
     catch { setHealth(null); }
   }, []);
   useEffect(() => {
+    try { localStorage.setItem("ai-trading-paper-v1", JSON.stringify(paperState)); setPaperStorageError(""); }
+    catch { setPaperStorageError("Tarayıcı depolaması kullanılamıyor. Güvenlik için yeni paper işlemleri devre dışı bırakılmalıdır."); }
+  }, [paperState]);
+  useEffect(() => {
     loadMarket(); loadHealth();
     const timer = window.setInterval(() => { loadMarket(); loadHealth(); }, 30000);
     return () => window.clearInterval(timer);
@@ -92,6 +108,10 @@ function App() {
   const selected = snapshot?.symbols?.find((item) => item.symbol === selectedSymbol);
   const radarResults = useMemo(() => (snapshot?.symbols || []).map((market) => evaluateMarket(market)), [snapshot]);
   const selectedSignal = radarResults.find((item) => item.symbol === selectedSymbol);
+  const paperPrices = Object.fromEntries((snapshot?.symbols || []).map((market) => [market.symbol, market.price]));
+  const paperMetrics = getPaperMetrics(paperState, paperPrices);
+  const togglePaper = () => setPaperState((previous) => ({ ...previous, enabled: !previous.enabled }));
+  const resetPaper = () => { if (window.confirm("Sanal bakiye, açık pozisyonlar ve işlem geçmişi sıfırlansın mı?")) setPaperState(createPaperState()); };
   const runAnalysis = async () => {
     setAiLoading(true); setAiError(""); setAnalysis(null);
     try {
@@ -105,9 +125,9 @@ function App() {
   const updatedAt = snapshot?.fetchedAt ? new Intl.DateTimeFormat("tr-TR", { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date(snapshot.fetchedAt)) : "—";
 
   return <main className="app-shell">
-    <header className="topbar"><div className="brand"><div className="brand-mark">A</div><div><div className="brand-name">TRADING COMMAND CENTER</div><div className="brand-subtitle">AI destekli piyasa analizi</div></div></div><div className="top-status"><span className="status-pill"><i className="pulse-dot" /> PUBLIC MARKET DATA</span><span className="status-pill paper-pill">ANALYSIS ONLY · LIVE OFF</span></div></header>
+    <header className="topbar"><div className="brand"><div className="brand-mark">A</div><div><div className="brand-name">TRADING COMMAND CENTER</div><div className="brand-subtitle">AI destekli piyasa analizi</div></div></div><div className="top-status"><span className="status-pill"><i className="pulse-dot" /> PUBLIC MARKET DATA</span><span className="status-pill paper-pill">PAPER MODE · LIVE OFF</span></div></header>
     <section className="hero"><div><div className="eyebrow">MARKET OVERVIEW / USDⓈ-M FUTURES</div><h1>Piyasa Komuta Merkezi</h1><p>Kapanmış mumlardan oluşan public piyasa verisini izle, teknik görünümü incele ve Gemini’den bağımsız piyasa yorumu al.</p></div><div className="hero-actions"><div className="updated">Son veri alımı <strong>{updatedAt}</strong></div><button className="secondary-button" onClick={() => loadMarket(true)} disabled={refreshing}>{refreshing ? "Yenileniyor…" : "↻ Veriyi yenile"}</button></div></section>
-    <section className="safety-strip"><div className="safety-icon">✓</div><div><strong>Güvenli test modu</strong><span>Binance hesabına bağlanmaz. Emir, para transferi veya çekim yapmaz. Bütün analizler public piyasa verisiyle sınırlıdır. Kâğıt işlem simülatörü henüz eklenmedi.</span></div></section>
+    <section className="safety-strip"><div className="safety-icon">✓</div><div><strong>Güvenli test modu</strong><span>Binance hesabına bağlanmaz. Emir, para transferi veya çekim yapmaz. Bütün analizler public piyasa verisiyle sınırlıdır. Otomatik paper işlemleri sanal bakiye üzerinde çalışır; gerçek emir göndermez.</span></div></section>
     {error && <div className="alert error-alert"><strong>Veri bağlantısı kurulamadı:</strong> {error}</div>}
     <section className="section-block"><div className="section-heading"><div><div className="eyebrow">WATCHLIST</div><h2>Takip edilen piyasalar</h2></div><span className="muted">{snapshot?.source || "Binance public API"}</span></div><div className="market-grid">{SYMBOLS.map((symbol) => {
       const item = snapshot?.symbols?.find((entry) => entry.symbol === symbol); const active = selectedSymbol === symbol;
@@ -137,6 +157,31 @@ function App() {
       <p className="signal-invalidation"><strong>Senaryo geçersizliği:</strong> {selectedSignal.invalidation}</p>
       {selectedSignal.tradePlan && <div className="plan-grid"><Metric label="REFERANS GİRİŞ" value={currency(selectedSignal.tradePlan.entry, 2)} /><Metric label="STOP REFERANSI" value={currency(selectedSignal.tradePlan.stop, 2)} /><Metric label="HEDEF 1" value={currency(selectedSignal.tradePlan.target1, 2)} /><Metric label="HEDEF 2" value={currency(selectedSignal.tradePlan.target2, 2)} /></div>}
     </section>}
+    <section className="panel paper-panel">
+      <div className="section-heading"><div><div className="eyebrow">SIMULATED EXECUTION ENGINE</div><h2>Paper trading masası</h2></div><span className="decision-chip signal-wait">GERÇEK PARA YOK</span></div>
+      <div className="paper-toolbar"><div><strong>{paperState.enabled ? "OTOMATİK PAPER AÇIK" : "OTOMATİK PAPER KAPALI"}</strong><small>Yalnızca sanal bakiye · 100 USDT başlangıç</small></div><div className="paper-actions"><button className={paperState.enabled ? "secondary-button danger-button" : "primary-button"} onClick={togglePaper} disabled={!storageReady || Boolean(paperStorageError)}>{paperState.enabled ? "Otomatiği durdur" : "Paper otomatiği başlat"}</button><button className="secondary-button" onClick={resetPaper}>Sıfırla</button></div></div>
+      {!storageReady && <div className="alert error-alert">Bu tarayıcıda kalıcı yerel depolama kullanılamıyor. Paper otomatik giriş güvenlik için kapalı.</div>}
+      {paperStorageError && <div className="alert error-alert">{paperStorageError}</div>}
+      <div className="paper-metrics">
+        <Metric label="SANAL BAKİYE" value={currency(paperMetrics.balance, 2) + " USDT"} />
+        <Metric label="TOPLAM ÖZKAYNAK" value={currency(paperMetrics.equity, 2) + " USDT"} />
+        <Metric label="GERÇEKLEŞEN PNL" value={(paperMetrics.realizedPnl >= 0 ? "+" : "") + currency(paperMetrics.realizedPnl, 2) + " USDT"} />
+        <Metric label="AÇIK PNL" value={(paperMetrics.unrealizedPnl >= 0 ? "+" : "") + currency(paperMetrics.unrealizedPnl, 2) + " USDT"} />
+        <Metric label="GETİRİ" value={currency(paperMetrics.returnPct, 2) + "%"} />
+        <Metric label="DRAWDOWN" value={currency(paperMetrics.drawdownPct, 2) + "%"} />
+        <Metric label="KAPANAN İŞLEM" value={String(paperMetrics.closedTrades)} />
+        <Metric label="KAZANMA ORANI" value={currency(paperMetrics.winRate, 1) + "%"} />
+      </div>
+      <div className="paper-subheading"><strong>Açık sanal pozisyonlar</strong><span>{paperState.positions.length} / {paperState.settings.maxOpenPositions}</span></div>
+      {paperState.positions.length ? <div className="paper-position-list">{paperState.positions.map((position) => {
+        const mark = paperPrices[position.symbol] || position.lastPrice;
+        const move = (mark - position.entry) * (position.side === "LONG" ? 1 : -1) * position.remainingQty;
+        return <div className="paper-position" key={position.id}><div><strong>{position.symbol} · {position.side}</strong><small>{position.target1Done ? "TP1 alındı · stop girişte" : "İlk hedef bekleniyor"}</small></div><div><small>Giriş / Son</small><b>{currency(position.entry, 2)} / {currency(mark, 2)}</b></div><div><small>Kalan miktar</small><b>{currency(position.remainingQty, 5)}</b></div><div><small>Açık PnL</small><b className={move >= 0 ? "positive" : "negative"}>{move >= 0 ? "+" : ""}{currency(move, 3)} USDT</b></div><button className="secondary-button close-position" onClick={() => setPaperState((previous) => closePaperPosition(previous, position.symbol, paperPrices[position.symbol] || position.lastPrice))}>Pozisyonu kapat</button></div>;
+      })}</div> : <div className="empty-state paper-empty">Açık sanal pozisyon yok. Otomatik paper motorunu açarsan teyitli sinyallerde sanal işlemler başlar.</div>}
+      <div className="paper-subheading"><strong>İşlem günlüğü</strong><span>Son 10 kayıt</span></div>
+      {paperState.trades.length ? <div className="paper-table-wrap"><table className="paper-table"><thead><tr><th>Varlık</th><th>Yön</th><th>Giriş</th><th>Çıkış</th><th>Net PnL</th><th>Durum</th></tr></thead><tbody>{paperState.trades.slice(0,10).map((trade) => <tr key={trade.id}><td>{trade.symbol}</td><td>{trade.side}</td><td>{currency(trade.entryPrice,2)}</td><td>{trade.exitPrice ? currency(trade.exitPrice,2) : "—"}</td><td className={trade.netPnl >= 0 ? "positive" : "negative"}>{trade.netPnl >= 0 ? "+" : ""}{currency(trade.netPnl,3)}</td><td>{trade.status === "OPEN" ? "Açık" : trade.exitReason || "Kapalı"}</td></tr>)}</tbody></table></div> : <div className="empty-state paper-empty">Henüz paper işlem kaydı yok.</div>}
+      <div className="paper-safety-note">Risk varsayılanları: işlem başına %0,5 özkaynak riski · günlük %1,5 kayıp kilidi · en fazla 3x simülasyon kaldıraç · giriş/çıkış komisyonu ve kayma varsayımı. Bu motor yalnızca bu panel açıkken, tarayıcı 30 saniyede bir veri yenilerken çalışır; 7/24 sunucu botu değildir.</div>
+    </section>
     <section className="detail-layout">
       <div className="panel main-panel"><div className="section-heading compact"><div><div className="eyebrow">ASSET DETAIL / 5M</div><h2>{selectedSymbol.replace("USDT", "")}<span className="heading-muted"> / USDT</span></h2></div><span className="live-tag"><i className="pulse-dot" /> CLOSED CANDLES</span></div>
         {selected ? <><div className="price-line"><strong>{currency(selected.price, selected.price < 10 ? 4 : 2)}</strong><span>USDT</span></div><PriceChart candles={selected.candles} /><div className="metrics-grid">
@@ -154,7 +199,7 @@ function App() {
       {aiError && <div className="alert error-alert">{aiError}</div>}
       {analysis && <div className="analysis-result"><div className="analysis-meta">MODEL: {analysis.model} <span>·</span> {new Date(analysis.generatedAt).toLocaleString("tr-TR")}</div><div className="analysis-text">{analysis.commentary}</div><div className="analysis-footnote">Bu çıktı yalnızca piyasa yorumu niteliğindedir. Otomatik veya gerçek emir yetkisi yoktur.</div></div>}
     </section>
-    <footer className="footer"><span>AI TRADING COMMAND CENTER <b>v0.1.0</b></span><span>Market analysis only · No live execution</span></footer>
+    <footer className="footer"><span>AI TRADING COMMAND CENTER <b>v0.1.0</b></span><span>Paper simulation only · No live execution</span></footer>
   </main>;
 }
 export default App;
