@@ -353,6 +353,7 @@ function App() {
   const selectedSignal = radarResults.find((item) => item.symbol === selectedSymbol);
   const paperPrices = Object.fromEntries((snapshot?.symbols || []).map((market) => [market.symbol, market.price]));
   const paperMetrics = getPaperMetrics(paperState, paperPrices);
+  const latestPaperRescan = paperState.events?.find((event) => event.type === "RESCAN") || null;
   const togglePaper = () => setPaperState((previous) => ({ ...previous, enabled: !previous.enabled }));
   const resetPaper = () => { if (window.confirm("Sanal bakiye, açık pozisyonlar ve işlem geçmişi sıfırlansın mı?")) setPaperState(createPaperState()); };
   const executeHistoricalBacktest = async () => {
@@ -596,7 +597,7 @@ function App() {
     </section>
     <section className="panel paper-panel">
       <div className="section-heading"><div><div className="eyebrow">SIMULATED EXECUTION ENGINE</div><h2>Paper trading masası</h2></div><span className="decision-chip signal-wait">GERÇEK PARA YOK</span></div>
-      <div className="paper-toolbar"><div><strong>{paperState.enabled ? "OTOMATİK PAPER AÇIK" : "OTOMATİK PAPER KAPALI"}</strong><small>Yalnızca sanal bakiye · 100 USDT başlangıç</small></div><div className="paper-actions"><button className={paperState.enabled ? "secondary-button danger-button" : "primary-button"} onClick={togglePaper} disabled={!storageReady || Boolean(paperStorageError)}>{paperState.enabled ? "Otomatiği durdur" : "Paper otomatiği başlat"}</button><button className="secondary-button" onClick={resetPaper}>Sıfırla</button></div></div>
+      <div className="paper-toolbar"><div><strong>{paperState.enabled ? "OTOMATİK PAPER AÇIK" : "OTOMATİK PAPER KAPALI"}</strong><small>Yalnızca sanal bakiye · 100 USDT başlangıç · en fazla 2 açık pozisyon</small></div><div className="paper-actions"><button className={paperState.enabled ? "secondary-button danger-button" : "primary-button"} onClick={togglePaper} disabled={!storageReady || Boolean(paperStorageError)}>{paperState.enabled ? "Otomatiği durdur" : "Paper otomatiği başlat"}</button><button className="secondary-button" onClick={resetPaper}>Sıfırla</button></div></div>
       {!storageReady && <div className="alert error-alert">Bu tarayıcıda kalıcı yerel depolama kullanılamıyor. Paper otomatik giriş güvenlik için kapalı.</div>}
       {paperStorageError && <div className="alert error-alert">{paperStorageError}</div>}
       <div className="paper-metrics">
@@ -609,15 +610,16 @@ function App() {
         <Metric label="KAPANAN İŞLEM" value={String(paperMetrics.closedTrades)} />
         <Metric label="KAZANMA ORANI" value={currency(paperMetrics.winRate, 1) + "%"} />
       </div>
-      <div className="paper-subheading"><strong>Açık sanal pozisyonlar</strong><span>{paperState.positions.length} / {paperState.settings.maxOpenPositions}</span></div>
+      <div className="paper-subheading"><strong>Açık sanal pozisyonlar</strong><span>{paperState.positions.length} / {Math.min(2, paperState.settings.maxOpenPositions)}</span></div>
       {paperState.positions.length ? <div className="paper-position-list">{paperState.positions.map((position) => {
         const mark = paperPrices[position.symbol] || position.lastPrice;
         const move = (mark - position.entry) * (position.side === "LONG" ? 1 : -1) * position.remainingQty;
         return <div className="paper-position" key={position.id}><div><strong>{position.symbol} · {position.side}</strong><small>{position.target1Done ? "TP1 alındı · stop girişte" : "İlk hedef bekleniyor"}</small></div><div><small>Giriş / Son</small><b>{currency(position.entry, 2)} / {currency(mark, 2)}</b></div><div><small>Kalan miktar</small><b>{currency(position.remainingQty, 5)}</b></div><div><small>Açık PnL</small><b className={move >= 0 ? "positive" : "negative"}>{move >= 0 ? "+" : ""}{currency(move, 3)} USDT</b></div><button className="secondary-button close-position" onClick={() => setPaperState((previous) => closePaperPosition(previous, position.symbol, paperPrices[position.symbol] || position.lastPrice))}>Pozisyonu kapat</button></div>;
       })}</div> : <div className="empty-state paper-empty">Açık sanal pozisyon yok. Otomatik paper motorunu açarsan teyitli sinyallerde sanal işlemler başlar.</div>}
+      {latestPaperRescan && <div className="paper-safety-note"><strong>Sonraki fırsat takibi:</strong> {latestPaperRescan.message} Son çıkış: {latestPaperRescan.exitReason} · {latestPaperRescan.referencePrice ? currency(latestPaperRescan.referencePrice, 2) : "—"} USDT. Yeni giriş, yeni kapanmış mumda tekrar teyit edilir.</div>}
       <div className="paper-subheading"><strong>İşlem günlüğü</strong><span>Son 10 kayıt</span></div>
       {paperState.trades.length ? <div className="paper-table-wrap"><table className="paper-table"><thead><tr><th>Varlık</th><th>Yön</th><th>Giriş</th><th>Çıkış</th><th>Net PnL</th><th>Durum</th></tr></thead><tbody>{paperState.trades.slice(0,10).map((trade) => <tr key={trade.id}><td>{trade.symbol}</td><td>{trade.side}</td><td>{currency(trade.entryPrice,2)}</td><td>{trade.exitPrice ? currency(trade.exitPrice,2) : "—"}</td><td className={trade.netPnl >= 0 ? "positive" : "negative"}>{trade.netPnl >= 0 ? "+" : ""}{currency(trade.netPnl,3)}</td><td>{trade.status === "OPEN" ? "Açık" : trade.exitReason || "Kapalı"}</td></tr>)}</tbody></table></div> : <div className="empty-state paper-empty">Henüz paper işlem kaydı yok.</div>}
-      <div className="paper-safety-note">Risk varsayılanları: işlem başına %0,5 özkaynak riski · günlük %1,5 kayıp kilidi · en fazla 20x simülasyon kaldıraç · giriş/çıkış komisyonu ve kayma varsayımı. Bu motor yalnızca bu panel açıkken, tarayıcı 30 saniyede bir veri yenilerken çalışır; 7/24 sunucu botu değildir.</div>
+      <div className="paper-safety-note">Risk varsayılanları: işlem başına %0,5 özkaynak riski · günlük %1,5 kayıp kilidi · en fazla 20x simülasyon kaldıraç · giriş/çıkış komisyonu ve kayma varsayımı. Motor tarayıcı açıkken 30 saniyede bir piyasayı yeniden tarar; strateji yalnızca yeni kapanmış mumla sinyalini günceller. TP/STOP sonrası aynı mumda tekrar giriş yapmaz, sonraki yeni mumda LONG/SHORT fırsatlarını yeniden sıralar. Bu henüz 7/24 sunucu botu değildir.</div>
     </section>
     <section className="detail-layout">
       <div className="panel main-panel"><div className="section-heading compact"><div><div className="eyebrow">ASSET DETAIL / 5M</div><h2>{selectedSymbol.replace("USDT", "")}<span className="heading-muted"> / USDT</span></h2></div><span className="live-tag"><i className="pulse-dot" /> CLOSED CANDLES</span></div>
