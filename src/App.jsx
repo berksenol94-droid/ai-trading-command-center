@@ -463,7 +463,7 @@ function App() {
       {intelligenceError && <div className="alert error-alert">{intelligenceError}</div>}
       <div className="intel-table-wrap">
         <table className="intel-table">
-          <thead><tr><th>Varlık</th><th>CoinGecko · 24s değişim</th><th>Global hacim</th><th>CMC · Binance OI</th><th>Funding</th><th>Likidasyon · 1s (Long / Short)</th><th>Crypto.com · Emir baskısı</th></tr></thead>
+          <thead><tr><th>Varlık</th><th>CoinGecko · 24s değişim</th><th>Global hacim</th><th>CMC · Binance OI</th><th>Funding</th><th>Likidasyon · 1s (Long / Short)</th><th>Crypto.com · Emir baskısı</th><th>Binance · Emir baskısı</th></tr></thead>
           <tbody>{SYMBOLS.map((symbol) => {
             const item = intelligence?.symbols?.[symbol];
             const cg = item?.coingecko;
@@ -479,12 +479,19 @@ function App() {
               <td>{derivatives?.fundingRate == null ? "—" : percent(derivatives.fundingRate * 100, 4)}</td>
               <td><span className="positive">{liquidation?.long1hUsd == null ? "—" : "$" + formatCompact(liquidation.long1hUsd)}</span><small className="negative">{liquidation?.short1hUsd == null ? "—" : "$" + formatCompact(liquidation.short1hUsd)}</small></td>
               <td><span className={book?.depthImbalance > 0 ? "positive" : book?.depthImbalance < 0 ? "negative" : ""}>{book?.depthImbalance == null ? "—" : percent(book.depthImbalance * 100, 1)}</span><small>{book?.spreadPct == null ? "Emir defteri yok" : "Spread " + percent(book.spreadPct, 3) + " · " + book.instrument}</small></td>
+              <td><span className={market?.binanceBook?.depthImbalance > 0 ? "positive" : market?.binanceBook?.depthImbalance < 0 ? "negative" : ""}>{market?.binanceBook?.depthImbalance == null ? "—" : percent(market.binanceBook.depthImbalance * 100, 1)}</span><small>{market?.binanceBook?.spreadPct == null ? "Binance depth yok" : "Spread " + percent(market.binanceBook.spreadPct, 3) + " · 10 kademe"}</small></td>
             </tr>;
           })}</tbody>
         </table>
       </div>
+      <div className="forward-test-status">
+        <strong>İleriye dönük veri testi:</strong> {forwardLogInfo.count.toLocaleString("tr-TR")} / 2.016 kayıt
+        {forwardLogInfo.firstAt && <small>Başlangıç {dateLabel(forwardLogInfo.firstAt)} · Son kayıt {dateLabel(forwardLogInfo.lastAt)}</small>}
+        <small>Binance emir defteri, CoinGecko, CoinMarketCap likidasyon toplamları ve Crypto.com defteri 5 dakikada bir tarayıcı hafızasına kaydedilir. Kayıt yalnızca bu tarayıcıda tutulur; sayfa açık kalmalıdır.</small>
+        {forwardLogInfo.error && <small className="negative">{forwardLogInfo.error}</small>}
+      </div>
       <div className="intel-note">
-        CoinGecko genel piyasa hacmi/değişimini, CoinMarketCap türev ve likidasyon verisini, Crypto.com kendi borsasının emir defterini sağlar. Crypto.com defteri Binance defteri değildir. Bu veriler şu aşamada analiz ve teyit amaçlıdır; deterministik LONG/SHORT kararını tek başına değiştirmez. API anahtarları bağlanana kadar ilgili kaynaklar eksik görünebilir.
+        CoinGecko genel piyasa hacmi/değişimini, CoinMarketCap türev ve likidasyon verisini, Crypto.com kendi borsasının emir defterini sağlar. Crypto.com defteri Binance defteri değildir. Binance depth, Binance'ın kendi anlık emir defteri görüntüsüdür. Güncel emir defteri ve yuvarlanan likidasyon toplamları geçmişe dönük testte kullanılmaz; bu bölümde ileriye dönük olarak kaydedilir. API anahtarları eklenene kadar ilgili kaynaklar eksik görünebilir.
       </div>
     </section>
     <section className="section-block radar-section">
