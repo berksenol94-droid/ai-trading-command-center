@@ -396,7 +396,12 @@ function App() {
           candlesBySymbol,
           startTime: testStart,
           endTime,
-          settings: { startingBalance: 100, maxLeverage: leverage }
+          settings: {
+            startingBalance: 100,
+            maxLeverage: leverage,
+            targetLeverage: leverage,
+            positionSizingMode: "FIXED_PER_POSITION_LEVERAGE"
+          }
         });
         return {
           leverage,
@@ -404,7 +409,8 @@ function App() {
           period: result.period,
           trades: result.trades.length,
           averageLeverage: result.trades.length ? result.trades.reduce((sum, trade) => sum + (trade.leverage || 0), 0) / result.trades.length : 0,
-          peakLeverage: result.trades.reduce((peak, trade) => Math.max(peak, trade.leverage || 0), 0)
+          peakLeverage: result.trades.reduce((peak, trade) => Math.max(peak, trade.leverage || 0), 0),
+          averageStopRiskPct: result.trades.length ? result.trades.reduce((sum, trade) => sum + (trade.estimatedRiskPctOfEquity || 0), 0) / result.trades.length : 0
         };
       });
 
@@ -549,13 +555,14 @@ function App() {
       {backtestError && <div className="alert error-alert">{backtestError}</div>}
       {backtestLoading && <div className="notice">BTC, ETH ve SOL için 5 dakikalık mumlar ile 2 saatlik OI, funding, taker ve global long/short geçmişi indiriliyor. İki strateji aynı veri üzerinde karşılaştırılıyor; sekmeyi kapatmayın.</div>}
       {leverageComparisonResults && <section className="model-comparison-section">
-        <div className="paper-subheading"><strong>Kaldıraç karşılaştırması · Aynı strateji</strong><span>100 USDT başlangıç · Aynı sinyaller, mumlar ve maliyetler</span></div>
+        <div className="paper-subheading"><strong>Pozisyon başına gerçek kaldıraç testi</strong><span>100 USDT başlangıç · Her pozisyon hedef kaldıraçla boyutlandırılır; risk sabit değildir</span></div>
         <div className="table-wrap"><table className="data-table">
-          <thead><tr><th>Kaldıraç tavanı</th><th>Ort. kullanılan</th><th>En yüksek</th><th>Son bakiye</th><th>Net PnL</th><th>İşlem</th><th>Kazanma</th><th>Profit factor</th><th>Maks. düşüş</th></tr></thead>
+          <thead><tr><th>Hedef kaldıraç</th><th>Ort. kullanılan</th><th>En yüksek</th><th>Ort. stop riski</th><th>Son bakiye</th><th>Net PnL</th><th>İşlem</th><th>Kazanma</th><th>Profit factor</th><th>Maks. düşüş</th></tr></thead>
           <tbody>{leverageComparisonResults.map((item) => <tr key={item.leverage}>
             <td><strong>{item.leverage}x</strong></td>
             <td>{currency(item.averageLeverage, 2)}x</td>
             <td>{currency(item.peakLeverage, 2)}x</td>
+            <td>{currency(item.averageStopRiskPct, 2)}%</td>
             <td>{currency(item.metrics.endingBalance, 2)} USDT</td>
             <td>{(item.metrics.netPnl >= 0 ? "+" : "") + currency(item.metrics.netPnl, 2)} USDT</td>
             <td>{item.metrics.totalTrades}</td>
@@ -564,7 +571,7 @@ function App() {
             <td>{currency(item.metrics.maxDrawdownPct, 2)}%</td>
           </tr>)}</tbody>
         </table></div>
-        <small>Aynı sinyal akışıyla kaldıraç tavanının etkisi ölçülür. Bu simülasyon borsanın gerçek bakım marjı, fonlama ve likidasyon motorunu tam olarak modellemez; sonuçlar canlı performans garantisi değildir.</small>
+        <small>Aynı sinyal akışı ve mumlarla her pozisyonun nominal büyüklüğü özkaynak × hedef kaldıraç olarak hesaplanır. Stop riski kaldıraçla artar; %0,5 sabit risk kuralı bu tabloda uygulanmaz. Bakım marjı, fonlama ve borsa likidasyon motoru bu simülasyonda modellenmez; bu nedenle yüksek kaldıraç sonuçları likidasyon güvenliği olarak yorumlanamaz.</small>
       </section>}
       {backtestResult && <>
         <div className="analysis-meta">{backtestResult.dataSource} · {dateLabel(backtestResult.period.start)} – {dateLabel(backtestResult.period.end)} · Her varlıkta {backtestResult.period.candlesPerSymbol.toLocaleString("tr-TR")} ortak mum</div>
