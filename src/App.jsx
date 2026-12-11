@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { calculateIndicators } from "../server/indicators.js";
 import { evaluateMarket } from "./strategy/scanner.js";
+import { analyzeDailyStructure } from "./strategy/dailyStructure.js";
 import { createPaperState, getPaperMetrics, processPaperSnapshot, closePaperPosition } from "./strategy/paperTrading.js";
 import { runBacktest as runHistoricalBacktest, DAY_MS } from "./strategy/backtest.js";
 import { evaluateMarketWithDerivatives, DERIVATIVE_PERIOD_MS } from "./strategy/derivativesIntelligence.js";
@@ -205,7 +206,7 @@ function App() {
   const loadMarket = useCallback(async () => {
     setRefreshing(true);
     try {
-      const timeframes = ["5m", "15m", "1h", "4h"];
+      const timeframes = ["5m", "15m", "1h", "4h", "1d"];
       const symbols = await Promise.all(SYMBOLS.map(async (symbol) => {
         const [frames, binanceBook] = await Promise.all([
           Promise.all(timeframes.map(async (interval) => {
@@ -237,7 +238,9 @@ function App() {
           indicators: framesByTime["15m"].indicators,
           candles: framesByTime["5m"].candles,
           binanceBook,
-          timeframes: Object.fromEntries(timeframes.map((tf) => [tf, framesByTime[tf].indicators]))
+          dailyAnalysis: analyzeDailyStructure(framesByTime["1d"].candles),
+          dailyCandles: framesByTime["1d"].candles,
+          timeframes: Object.fromEntries(timeframes.filter((tf) => tf !== "1d").map((tf) => [tf, framesByTime[tf].indicators]))
         };
       }));
       const nextSignals = symbols.map((market) => evaluateMarket(market));
@@ -514,6 +517,7 @@ function App() {
     </section>
     {selectedSignal && <section className="panel signal-detail">
       <div className="section-heading"><div><div className="eyebrow">SELECTED STRATEGY OUTPUT</div><h2>{selectedSymbol} · Karar gerekçesi</h2></div><span className={"decision-chip " + decisionClass(selectedSignal.decision)}>{decisionLabel(selectedSignal.decision)}</span></div>
+      {selected?.dailyAnalysis && <div className="signal-reasons"><strong>GÜNLÜK BTC / PİYASA YAPISI · {selected.dailyAnalysis.decision}</strong><div>{selected.dailyAnalysis.reasons.join(" · ")}</div>{selected.dailyAnalysis.metrics && <div>Günlük değişim {percent(selected.dailyAnalysis.metrics.dailyChangePct)} · Tepe-dip aralığı {percent(selected.dailyAnalysis.metrics.highLowRangePct)} · Hacim ortalaması x{currency(selected.dailyAnalysis.metrics.volumeRatio, 2)} · MACD histogram {currency(selected.dailyAnalysis.metrics.macdHistogram, 4)}</div>}<small>{selected.dailyAnalysis.note}</small></div>}
       <div className="signal-reasons">{selectedSignal.reasons.map((reason, index) => <div key={index}>{reason}</div>)}</div>
       <p className="signal-invalidation"><strong>Senaryo geçersizliği:</strong> {selectedSignal.invalidation}</p>
       {selectedSignal.tradePlan && <div className="plan-grid"><Metric label="REFERANS GİRİŞ" value={currency(selectedSignal.tradePlan.entry, 2)} /><Metric label="STOP REFERANSI" value={currency(selectedSignal.tradePlan.stop, 2)} /><Metric label="HEDEF 1" value={currency(selectedSignal.tradePlan.target1, 2)} /><Metric label="HEDEF 2" value={currency(selectedSignal.tradePlan.target2, 2)} /></div>}
