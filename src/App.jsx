@@ -357,9 +357,12 @@ function App() {
     try {
       const now = Date.now();
       const intervalMs = 5 * 60 * 1000;
-      const downloadStart = Math.floor((now - 45 * DAY_MS) / intervalMs) * intervalMs;
-      const testStart = Math.floor((now - 30 * DAY_MS) / intervalMs) * intervalMs;
-      const derivativesStart = testStart - 8 * 60 * 60 * 1000;
+      // Binance historical derivatives endpoints expose at most the latest 30 days.
+      // Reserve an 8h OI warm-up plus a 15m safety margin inside that window so
+      // every strategy is evaluated over the same fully-supported test interval.
+      const derivativesStart = Math.ceil((now - 30 * DAY_MS + 15 * 60 * 1000) / intervalMs) * intervalMs;
+      const testStart = derivativesStart + 8 * 60 * 60 * 1000;
+      const downloadStart = Math.floor((testStart - 15 * DAY_MS) / intervalMs) * intervalMs;
       const endTime = now - 1;
       const entries = await Promise.all(SYMBOLS.map(async (symbol) => [
         symbol,
@@ -516,9 +519,9 @@ function App() {
       {selectedSignal.tradePlan && <div className="plan-grid"><Metric label="REFERANS GİRİŞ" value={currency(selectedSignal.tradePlan.entry, 2)} /><Metric label="STOP REFERANSI" value={currency(selectedSignal.tradePlan.stop, 2)} /><Metric label="HEDEF 1" value={currency(selectedSignal.tradePlan.target1, 2)} /><Metric label="HEDEF 2" value={currency(selectedSignal.tradePlan.target2, 2)} /></div>}
     </section>}
     <section className="panel backtest-panel">
-      <div className="section-heading"><div><div className="eyebrow">HISTORICAL STRATEGY VALIDATION</div><h2>30 günlük strateji karşılaştırması</h2></div><span className="decision-chip signal-wait">SADECE SANAL TEST</span></div>
+      <div className="section-heading"><div><div className="eyebrow">HISTORICAL STRATEGY VALIDATION</div><h2>Tarihsel strateji karşılaştırması</h2></div><span className="decision-chip signal-wait">SADECE SANAL TEST</span></div>
       <p className="paper-safety-note">İki model de Binance USDⓈ-M geçmiş 5 dakikalık mumlarında çalışır. B modeli ayrıca 2 saatlik OI, funding, taker alım/satım ve genel long/short hesap oranını kullanır. Sinyal kapanmış veride hesaplanır, giriş bir sonraki mumun açılışında simüle edilir. Komisyon, kayma, %0,5 risk, günlük %1,5 zarar kilidi ve 3x portföy tavanı uygulanır. Tarihsel gerçek likidasyon fiyat kümeleri Binance kamuya açık geçmiş API'sinde bulunmadığından bunlar gerçek fiyat seviyeleri gibi sunulmaz.</p>
-      <div className="paper-toolbar"><div><strong>Test aralığı: son 30 gün</strong><small>İndikatörler için ayrıca 15 günlük ısınma verisi indirilir. Gerçek emir gönderilmez.</small></div><div className="paper-actions"><button className="primary-button" onClick={executeHistoricalBacktest} disabled={backtestLoading}>{backtestLoading ? "Geçmiş veriler alınıyor ve test ediliyor…" : "İki stratejiyi 30 gün karşılaştır"}</button></div></div>
+      <div className="paper-toolbar"><div><strong>Test aralığı: Binance türev verisinin desteklediği ortak dönem</strong><small>Binance'in 30 günlük türev veri sınırı ve 8 saatlik indikatör/türev ısınması nedeniyle test yaklaşık 29 gün 16 saat sürer. Gerçek emir gönderilmez.</small></div><div className="paper-actions"><button className="primary-button" onClick={executeHistoricalBacktest} disabled={backtestLoading}>{backtestLoading ? "Geçmiş veriler alınıyor ve test ediliyor…" : "İki stratejiyi karşılaştır"}</button></div></div>
       {backtestError && <div className="alert error-alert">{backtestError}</div>}
       {backtestLoading && <div className="notice">BTC, ETH ve SOL için 5 dakikalık mumlar ile 2 saatlik OI, funding, taker ve global long/short geçmişi indiriliyor. İki strateji aynı veri üzerinde karşılaştırılıyor; sekmeyi kapatmayın.</div>}
       {backtestResult && <>
