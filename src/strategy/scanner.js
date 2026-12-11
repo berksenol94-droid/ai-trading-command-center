@@ -78,8 +78,8 @@ export function evaluateMarket(market, options = {}) {
     entry,
     stop: decision === "LONG" ? entry - stopDistance : entry + stopDistance,
     target1: decision === "LONG" ? entry + stopDistance * 1.5 : entry - stopDistance * 1.5,
-    target2: decision === "LONG" ? entry + stopDistance * 2 : entry - stopDistance * 2,
-    riskRewardTarget2: 2,
+    target2: decision === "LONG" ? entry + stopDistance * 2.5 : entry - stopDistance * 2.5,
+    riskRewardTarget2: 2.5,
     note: "ATR tabanlı araştırma seviyesi; spread, komisyon, kayma ve borsa emir filtreleri doğrulanmadan işlem emri değildir."
   };
 
