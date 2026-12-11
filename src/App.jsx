@@ -2,11 +2,47 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { calculateIndicators } from "../server/indicators.js";
 import { evaluateMarket } from "./strategy/scanner.js";
 import { createPaperState, getPaperMetrics, processPaperSnapshot, closePaperPosition } from "./strategy/paperTrading.js";
+import { runBacktest as runHistoricalBacktest, DAY_MS } from "./strategy/backtest.js";
 
 const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
 const currency = (value, digits = 2) =>
   value == null || !Number.isFinite(value) ? "—"
     : new Intl.NumberFormat("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
+const dateLabel = (value) => new Date(value).toLocaleString("tr-TR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+
+async function fetchHistoricalCandles(symbol, startTime, endTime) {
+  const candles = [];
+  let cursor = startTime;
+  let pages = 0;
+  while (cursor <= endTime && pages < 20) {
+    const url = new URL("https://fapi.binance.com/fapi/v1/klines");
+    url.searchParams.set("symbol", symbol);
+    url.searchParams.set("interval", "5m");
+    url.searchParams.set("startTime", String(cursor));
+    url.searchParams.set("endTime", String(endTime));
+    url.searchParams.set("limit", "1500");
+    const response = await fetch(url);
+    if (!response.ok) throw new Error("Binance geçmiş veri " + symbol + " HTTP " + response.status);
+    const rows = await response.json();
+    if (!Array.isArray(rows)) throw new Error(symbol + " için geçmiş mum verisi geçersiz.");
+    if (!rows.length) break;
+    for (const row of rows) {
+      const candle = {
+        openTime: Number(row[0]), open: Number(row[1]), high: Number(row[2]),
+        low: Number(row[3]), close: Number(row[4]), volume: Number(row[5]), closeTime: Number(row[6])
+      };
+      if (Object.values(candle).every(Number.isFinite) && candle.closeTime < Date.now()) candles.push(candle);
+    }
+    const next = Number(rows[rows.length - 1][0]) + 5 * 60 * 1000;
+    if (!(next > cursor)) throw new Error(symbol + " geçmiş veri sayfalamasında ilerleme olmadı.");
+    cursor = next;
+    pages += 1;
+    if (rows.length < 1500) break;
+  }
+  if (pages >= 20 && cursor <= endTime) throw new Error(symbol + " geçmiş veri indirme sayfa sınırına ulaştı.");
+  const unique = new Map(candles.map((candle) => [candle.openTime, candle]));
+  return [...unique.values()].sort((a, b) => a.openTime - b.openTime);
+}
 
 function PriceChart({ candles = [] }) {
   const points = useMemo(() => {
@@ -40,6 +76,9 @@ function App() {
     catch { return createPaperState(); }
   });
   const [paperStorageError, setPaperStorageError] = useState("");
+  const [backtestLoading, setBacktestLoading] = useState(false);
+  const [backtestError, setBacktestError] = useState("");
+  const [backtestResult, setBacktestResult] = useState(null);
   const [storageReady] = useState(() => {
     try { const key = "__paper_storage_test__"; localStorage.setItem(key, "1"); localStorage.removeItem(key); return true; }
     catch { return false; }
@@ -112,6 +151,40 @@ function App() {
   const paperMetrics = getPaperMetrics(paperState, paperPrices);
   const togglePaper = () => setPaperState((previous) => ({ ...previous, enabled: !previous.enabled }));
   const resetPaper = () => { if (window.confirm("Sanal bakiye, açık pozisyonlar ve işlem geçmişi sıfırlansın mı?")) setPaperState(createPaperState()); };
+  const executeHistoricalBacktest = async () => {
+    setBacktestLoading(true); setBacktestError(""); setBacktestResult(null);
+    try {
+      const now = Date.now();
+      const intervalMs = 5 * 60 * 1000;
+      const downloadStart = Math.floor((now - 45 * DAY_MS) / intervalMs) * intervalMs;
+      const testStart = Math.floor((now - 30 * DAY_MS) / intervalMs) * intervalMs;
+      const endTime = now - 1;
+      const entries = await Promise.all(SYMBOLS.map(async (symbol) => [
+        symbol,
+        await fetchHistoricalCandles(symbol, downloadStart, endTime)
+      ]));
+      const candlesBySymbol = Object.fromEntries(entries);
+      const counts = Object.values(candlesBySymbol).map((items) => items.length);
+      if (counts.some((count) => count < 8000)) {
+        throw new Error("30 günlük test ve indikatör ısınma süresi için yeterli 5 dakikalık mum alınamadı: " + counts.join(" / "));
+      }
+      const result = runHistoricalBacktest({
+        candlesBySymbol,
+        startTime: testStart,
+        endTime,
+        settings: { startingBalance: 100 }
+      });
+      setBacktestResult({
+        ...result,
+        dataSource: "Binance USDⓈ-M Futures · 5m historical klines",
+        downloadedCandles: Object.fromEntries(entries.map(([symbol, items]) => [symbol, items.length]))
+      });
+    } catch (err) {
+      setBacktestError(err.message || "Geçmiş veri simülasyonu başarısız.");
+    } finally {
+      setBacktestLoading(false);
+    }
+  };
   const runAnalysis = async () => {
     setAiLoading(true); setAiError(""); setAnalysis(null);
     try {
@@ -157,6 +230,36 @@ function App() {
       <p className="signal-invalidation"><strong>Senaryo geçersizliği:</strong> {selectedSignal.invalidation}</p>
       {selectedSignal.tradePlan && <div className="plan-grid"><Metric label="REFERANS GİRİŞ" value={currency(selectedSignal.tradePlan.entry, 2)} /><Metric label="STOP REFERANSI" value={currency(selectedSignal.tradePlan.stop, 2)} /><Metric label="HEDEF 1" value={currency(selectedSignal.tradePlan.target1, 2)} /><Metric label="HEDEF 2" value={currency(selectedSignal.tradePlan.target2, 2)} /></div>}
     </section>}
+    <section className="panel backtest-panel">
+      <div className="section-heading"><div><div className="eyebrow">HISTORICAL STRATEGY VALIDATION</div><h2>30 günlük geçmiş simülasyonu</h2></div><span className="decision-chip signal-wait">SADECE SANAL TEST</span></div>
+      <p className="paper-safety-note">Strateji, Binance USDⓈ-M geçmiş 5 dakikalık mumlarında çalıştırılır. Sinyal kapanmış mumda hesaplanır, giriş bir sonraki mumun açılışından yapılır. Komisyon, kayma, %0,5 risk, günlük %1,5 zarar kilidi ve 3x portföy kaldıraç tavanı simüle edilir. Mum içinde stop ve hedef birlikte görülürse stop önce kabul edilir.</p>
+      <div className="paper-toolbar"><div><strong>Test aralığı: son 30 gün</strong><small>İndikatörler için ayrıca 15 günlük ısınma verisi indirilir. Gerçek emir gönderilmez.</small></div><div className="paper-actions"><button className="primary-button" onClick={executeHistoricalBacktest} disabled={backtestLoading}>{backtestLoading ? "Geçmiş veriler alınıyor ve test ediliyor…" : "30 günlük simülasyonu çalıştır"}</button></div></div>
+      {backtestError && <div className="alert error-alert">{backtestError}</div>}
+      {backtestLoading && <div className="notice">BTC, ETH ve SOL için geçmiş 5 dakikalık mumlar indiriliyor. Test tarayıcıda çalışır; sekmeyi kapatmayın.</div>}
+      {backtestResult && <>
+        <div className="analysis-meta">{backtestResult.dataSource} · {dateLabel(backtestResult.period.start)} – {dateLabel(backtestResult.period.end)} · Her varlıkta {backtestResult.period.candlesPerSymbol.toLocaleString("tr-TR")} ortak mum</div>
+        <div className="paper-metrics">
+          <Metric label="BAŞLANGIÇ" value={currency(backtestResult.metrics.startingBalance, 2) + " USDT"} />
+          <Metric label="TEST SONU BAKİYE" value={currency(backtestResult.metrics.endingBalance, 2) + " USDT"} />
+          <Metric label="NET PNL" value={(backtestResult.metrics.netPnl >= 0 ? "+" : "") + currency(backtestResult.metrics.netPnl, 2) + " USDT"} />
+          <Metric label="GETİRİ" value={currency(backtestResult.metrics.returnPct, 2) + "%"} />
+          <Metric label="MAKS. DÜŞÜŞ" value={currency(backtestResult.metrics.maxDrawdownPct, 2) + "%"} />
+          <Metric label="KAPANAN İŞLEM" value={String(backtestResult.metrics.totalTrades)} />
+          <Metric label="KAZANMA ORANI" value={currency(backtestResult.metrics.winRatePct, 1) + "%"} />
+          <Metric label="PROFIT FACTOR" value={backtestResult.metrics.profitFactor == null ? "—" : currency(backtestResult.metrics.profitFactor, 2)} />
+          <Metric label="İŞLEM BAŞI BEKLENTİ" value={(backtestResult.metrics.expectancyPerTrade >= 0 ? "+" : "") + currency(backtestResult.metrics.expectancyPerTrade, 3) + " USDT"} />
+          <Metric label="TOPLAM KOMİSYON" value={currency(backtestResult.metrics.estimatedFees, 3) + " USDT"} />
+          <Metric label="TAHMİNİ KAYMA" value={currency(backtestResult.metrics.estimatedSlippage, 3) + " USDT"} />
+          <Metric label="EN UZUN KAYIP SERİSİ" value={String(backtestResult.metrics.maxConsecutiveLosses)} />
+        </div>
+        <div className="paper-subheading"><strong>Varlık bazında sonuç</strong><span>BTC / ETH / SOL</span></div>
+        <div className="paper-table-wrap"><table className="paper-table"><thead><tr><th>Varlık</th><th>İşlem</th><th>Kazanma</th><th>Net PnL</th></tr></thead><tbody>{Object.entries(backtestResult.metrics.perSymbol).map(([symbol, item]) => <tr key={symbol}><td>{symbol}</td><td>{item.trades}</td><td>{currency(item.winRatePct, 1)}%</td><td className={item.netPnl >= 0 ? "positive" : "negative"}>{item.netPnl >= 0 ? "+" : ""}{currency(item.netPnl, 3)} USDT</td></tr>)}</tbody></table></div>
+        <div className="paper-subheading"><strong>Son simülasyon işlemleri</strong><span>{backtestResult.trades.length} toplam kayıt</span></div>
+        {backtestResult.trades.length ? <div className="paper-table-wrap"><table className="paper-table"><thead><tr><th>Zaman</th><th>Varlık</th><th>Yön</th><th>Giriş</th><th>Çıkış</th><th>Net PnL</th><th>Çıkış</th></tr></thead><tbody>{backtestResult.trades.slice(0, 20).map((trade) => <tr key={trade.id}><td>{dateLabel(trade.openedAt)}</td><td>{trade.symbol}</td><td>{trade.side}</td><td>{currency(trade.entryPrice, 2)}</td><td>{currency(trade.exitPrice, 2)}</td><td className={trade.netPnl >= 0 ? "positive" : "negative"}>{trade.netPnl >= 0 ? "+" : ""}{currency(trade.netPnl, 3)}</td><td>{trade.exitReason}</td></tr>)}</tbody></table></div> : <div className="empty-state paper-empty">Bu aralıkta strateji işlem üretmedi.</div>}
+        <div className="paper-safety-note">İndirilen mum sayıları: {Object.entries(backtestResult.downloadedCandles).map(([symbol, count]) => symbol + " " + count.toLocaleString("tr-TR")).join(" · ")}. Bu geriye dönük testtir; gelecekteki performansı garanti etmez. Sonuç, stratejinin eşik ve maliyet varsayımlarına bağlıdır.</div>
+      </>}
+      {!backtestResult && !backtestLoading && !backtestError && <div className="empty-state paper-empty">Henüz geçmiş piyasa verisi üzerinde backtest çalıştırılmadı.</div>}
+    </section>
     <section className="panel paper-panel">
       <div className="section-heading"><div><div className="eyebrow">SIMULATED EXECUTION ENGINE</div><h2>Paper trading masası</h2></div><span className="decision-chip signal-wait">GERÇEK PARA YOK</span></div>
       <div className="paper-toolbar"><div><strong>{paperState.enabled ? "OTOMATİK PAPER AÇIK" : "OTOMATİK PAPER KAPALI"}</strong><small>Yalnızca sanal bakiye · 100 USDT başlangıç</small></div><div className="paper-actions"><button className={paperState.enabled ? "secondary-button danger-button" : "primary-button"} onClick={togglePaper} disabled={!storageReady || Boolean(paperStorageError)}>{paperState.enabled ? "Otomatiği durdur" : "Paper otomatiği başlat"}</button><button className="secondary-button" onClick={resetPaper}>Sıfırla</button></div></div>
