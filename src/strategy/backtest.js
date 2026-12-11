@@ -6,7 +6,7 @@ export const BACKTEST_DEFAULTS = Object.freeze({
   startingBalance: 100,
   riskPerTrade: 0.005,
   dailyLossLimit: 0.015,
-  maxLeverage: 3,
+  maxLeverage: 20,
   feeRate: 0.0004,
   slippageRate: 0.0002,
   maxOpenPositions: 3,
