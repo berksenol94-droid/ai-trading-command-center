@@ -33,9 +33,16 @@ export async function requestMarketCommentary(market) {
   const prompt = [
     "You are a cautious crypto market analyst. This is an educational paper-trading dashboard.",
     "Analyze only the public market snapshot below. Do not claim certainty, do not invent news or data, and do not provide financial advice.",
-    "Return concise Turkish commentary with these headings: Genel görünüm, Teknik sinyaller, Riskler, Sonuç.",
-    "The conclusion must be one of LONG BIAS, SHORT BIAS, or WAIT. This is commentary only and cannot authorize or place a trade.",
-    "Mention when indicators conflict or data is insufficient. Never describe leverage as safe.",
+    "Write a structured, evidence-based Turkish analysis with these sections in order:",
+    "1) Piyasa rejimi ve ana yön: assess 4h and 1h separately and state whether they agree.",
+    "2) Çoklu zaman dilimi: interpret EMA20/EMA50 and RSI for 4h, 1h, 15m and 5m separately.",
+    "3) Momentum ve volatilite: explain what MACD, RSI, ATR and VWAP do and do not support.",
+    "4) Destek/direnç: compare supplied levels with current price; never invent missing levels.",
+    "5) İşlem senaryoları: state confirmation conditions for LONG and SHORT separately. If no confirmation, do not suggest an entry; choose WAIT.",
+    "6) Riskler ve geçersizleşme: state what would invalidate each scenario.",
+    "7) Son karar: choose LONG BIAS, SHORT BIAS, or WAIT and cite at least three concrete data points.",
+    "State missing or conflicting data explicitly. If there is insufficient data to calculate entry, stop or targets, do not invent prices.",
+    "This is commentary only and cannot authorize or place a trade. Never describe leverage as safe.",
     "PUBLIC MARKET SNAPSHOT:",
     JSON.stringify(selected)
   ].join("\n\n");
