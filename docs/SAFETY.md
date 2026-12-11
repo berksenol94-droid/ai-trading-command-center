@@ -37,6 +37,9 @@ Block new simulated positions when:
 - No duplicate position for the same strategy/symbol/timeframe.
 
 - The paper engine uses closed 5m candles and conservative stop-first handling when stop and target are touched in the same candle.
+- Historical backtest entries are filled at the next 5m open; risk sizing includes estimated adverse entry/stop slippage and both-side fees.
+- A stop gap is filled at the worse candle open when the market opens beyond the stop, plus adverse slippage. Target fills remain at their limit level in the historical model.
+- Backtest reports break down outcomes by symbol, direction, exit reason and signal-score band.
 - TP1 closes half and moves the remaining stop to entry; TP2 closes the remainder.
 - The browser must remain open for the 30-second refresh loop. Browser-local storage is not a durable server ledger.
 
