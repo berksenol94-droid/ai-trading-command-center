@@ -16,14 +16,16 @@ test("paper mode starts paused with 100 USDT and no positions", () => {
   assert.equal(state.balance, 100);
   assert.equal(state.positions.length, 0);
 });
-test("auto paper entry sizes risk at 0.5% and respects leverage cap", () => {
+test("auto paper entry sizes risk at 0.5% and uses the configured 20x portfolio ceiling", () => {
   const now = Date.now();
   const state = createPaperState({ startingBalance:100 });
   state.enabled = true;
   const next = processPaperSnapshot(state, [market("BTCUSDT",100,now)], [signal()], now);
   assert.equal(next.positions.length, 1);
   assert.ok(next.positions[0].initialQty * Math.abs(100-next.positions[0].stop) <= 0.501);
-  assert.ok(next.positions[0].initialQty * 100 <= 300);
+  assert.ok(next.positions[0].initialQty * 100 <= 2000);
+  assert.equal(next.settings.maxLeverage, 20);
+  assert.equal(next.settings.maxOpenPositions, 2);
 });
 test("duplicate candle does not open duplicate position", () => {
   const now=Date.now(); const state=createPaperState(); state.enabled=true;
@@ -67,7 +69,7 @@ test("WAIT signals never open positions", () => {
   assert.equal(next.positions.length,0);
 });
 
-test("portfolio exposure cannot exceed the global 3x leverage cap", () => {
+test("portfolio exposure cannot exceed the configured global leverage cap", () => {
   const now=Date.now();
   const state=createPaperState({ startingBalance:100, riskPerTrade:0.5, maxLeverage:3 });
   state.enabled=true;
@@ -79,4 +81,45 @@ test("portfolio exposure cannot exceed the global 3x leverage cap", () => {
   );
   const exposure=next.positions.reduce((sum,p)=>sum+p.remainingQty*p.entry,0);
   assert.ok(exposure <= 300.01);
+});
+
+test("only the two strongest fresh opportunities are opened", () => {
+  const now = Date.now();
+  const state = createPaperState({ startingBalance: 100, maxOpenPositions: 2 });
+  state.enabled = true;
+  const markets = ["BTCUSDT", "ETHUSDT", "SOLUSDT"].map((symbol) => market(symbol, 100, now));
+  const signals = [
+    { ...signal("BTCUSDT"), score: 70 },
+    { ...signal("ETHUSDT"), score: 92 },
+    { ...signal("SOLUSDT"), score: 81 }
+  ];
+  const next = processPaperSnapshot(state, markets, signals, now);
+  assert.equal(next.positions.length, 2);
+  assert.deepEqual(next.positions.map((position) => position.symbol).sort(), ["ETHUSDT", "SOLUSDT"]);
+});
+
+test("completed stop is logged for immediate rescan but cannot re-enter on the same candle", () => {
+  const now = Date.now();
+  const state = createPaperState();
+  state.enabled = true;
+  const opened = processPaperSnapshot(state, [market("BTCUSDT", 100, now)], [signal()], now);
+  const stopCandle = { open: 100, high: 100.5, low: 98.5, close: 99, closeTime: now + 300000 };
+  const stopped = processPaperSnapshot(opened, [{ symbol: "BTCUSDT", price: 99, candles: [stopCandle] }], [signal()], now + 300001);
+  assert.equal(stopped.positions.length, 0);
+  assert.ok(stopped.events.some((event) => event.type === "RESCAN" && event.symbol === "BTCUSDT"));
+  const nextCandle = { open: 99, high: 99.5, low: 98.8, close: 99.2, closeTime: now + 600000 };
+  const rescanned = processPaperSnapshot(stopped, [{ symbol: "BTCUSDT", price: 99.2, candles: [nextCandle] }], [signal("BTCUSDT", "SHORT")], now + 600001);
+  assert.equal(rescanned.positions.length, 1);
+  assert.equal(rescanned.positions[0].side, "SHORT");
+});
+
+test("invalid TP1/TP2 ordering is rejected", () => {
+  const now = Date.now();
+  const state = createPaperState();
+  state.enabled = true;
+  const invalid = signal();
+  invalid.tradePlan.target1 = 102;
+  invalid.tradePlan.target2 = 101;
+  const next = processPaperSnapshot(state, [market("BTCUSDT", 100, now)], [invalid], now);
+  assert.equal(next.positions.length, 0);
 });
