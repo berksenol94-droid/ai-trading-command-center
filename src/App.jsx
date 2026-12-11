@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { calculateIndicators } from "../server/indicators.js";
 import { evaluateMarket } from "./strategy/scanner.js";
 import { createPaperState, getPaperMetrics, processPaperSnapshot, closePaperPosition } from "./strategy/paperTrading.js";
@@ -172,6 +172,15 @@ function App() {
   const [intelligence, setIntelligence] = useState(null);
   const [intelligenceError, setIntelligenceError] = useState("");
   const [intelligenceLoading, setIntelligenceLoading] = useState(false);
+  const [forwardLogInfo, setForwardLogInfo] = useState(() => {
+    try {
+      const records = JSON.parse(localStorage.getItem("ai-trading-intelligence-log-v1") || "[]");
+      return { count: records.length, firstAt: records[0]?.timestamp || null, lastAt: records.at(-1)?.timestamp || null, error: "" };
+    } catch {
+      return { count: 0, firstAt: null, lastAt: null, error: "İleriye dönük test kaydı okunamadı." };
+    }
+  });
+  const lastForwardLogSlot = useRef(-1);
   const [selectedSymbol, setSelectedSymbol] = useState("BTCUSDT");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -274,6 +283,67 @@ function App() {
       window.clearInterval(intelligenceTimer);
     };
   }, [loadMarket, loadHealth, loadIntelligence]);
+  useEffect(() => {
+    if (!snapshot?.symbols?.length || !intelligence?.symbols) return;
+    const now = Date.now();
+    const slot = Math.floor(now / (5 * 60 * 1000));
+    if (lastForwardLogSlot.current === slot) return;
+    try {
+      const previous = JSON.parse(localStorage.getItem("ai-trading-intelligence-log-v1") || "[]");
+      if (!Array.isArray(previous)) throw new Error("İleri test kaydı biçimi bozuk.");
+      const record = {
+        timestamp: now,
+        providers: {
+          coingecko: intelligence.providers?.coingecko?.status || "UNKNOWN",
+          coinmarketcap: intelligence.providers?.coinmarketcap?.status || "UNKNOWN",
+          cryptoCom: intelligence.providers?.cryptoCom?.status || "UNKNOWN"
+        },
+        symbols: Object.fromEntries(SYMBOLS.map((symbol) => {
+          const market = snapshot.symbols.find((item) => item.symbol === symbol);
+          const item = intelligence.symbols[symbol] || {};
+          const derivatives = item.coinmarketcap?.derivatives;
+          const liquidations = item.coinmarketcap?.liquidations;
+          return [symbol, {
+            price: market?.price ?? null,
+            binanceBook: market?.binanceBook ? {
+              spreadPct: market.binanceBook.spreadPct,
+              bidDepth10Usd: market.binanceBook.bidDepth10Usd,
+              askDepth10Usd: market.binanceBook.askDepth10Usd,
+              depthImbalance: market.binanceBook.depthImbalance
+            } : null,
+            coinGecko: item.coingecko ? {
+              change24hPct: item.coingecko.change24hPct,
+              volume24hUsd: item.coingecko.volume24hUsd
+            } : null,
+            coinMarketCap: {
+              openInterest: derivatives?.openInterest ?? null,
+              fundingRate: derivatives?.fundingRate ?? null,
+              isBinance: derivatives?.isBinance ?? false,
+              longLiquidations1hUsd: liquidations?.long1hUsd ?? null,
+              shortLiquidations1hUsd: liquidations?.short1hUsd ?? null,
+              longLiquidations24hUsd: liquidations?.long24hUsd ?? null,
+              shortLiquidations24hUsd: liquidations?.short24hUsd ?? null
+            },
+            cryptoCom: item.cryptoCom ? {
+              spreadPct: item.cryptoCom.spreadPct,
+              depthImbalance: item.cryptoCom.depthImbalance
+            } : null
+          }];
+        }))
+      };
+      const next = [...previous, record].slice(-2016);
+      localStorage.setItem("ai-trading-intelligence-log-v1", JSON.stringify(next));
+      lastForwardLogSlot.current = slot;
+      setForwardLogInfo({
+        count: next.length,
+        firstAt: next[0]?.timestamp || null,
+        lastAt: now,
+        error: ""
+      });
+    } catch (err) {
+      setForwardLogInfo((previous) => ({ ...previous, error: err.message || "İleri test verisi kaydedilemedi." }));
+    }
+  }, [snapshot, intelligence]);
 
   const selected = snapshot?.symbols?.find((item) => item.symbol === selectedSymbol);
   const radarResults = useMemo(() => (snapshot?.symbols || []).map((market) => evaluateMarket(market)), [snapshot]);
