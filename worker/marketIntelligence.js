@@ -1,7 +1,7 @@
 const SYMBOLS = ["BTC", "ETH", "SOL"];
 const ASSET_IDS = { BTC: "bitcoin", ETH: "ethereum", SOL: "solana" };
 const CACHE_TTLS = {
-  coingecko: 5 * 60 * 1000,
+  coingecko: 10 * 60 * 1000,
   coinmarketcap: 15 * 60 * 1000,
   cryptoInstruments: 24 * 60 * 60 * 1000,
   cryptoBooks: 60 * 1000
