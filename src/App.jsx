@@ -24,6 +24,36 @@ const currency = (value, digits = 2) =>
     : new Intl.NumberFormat("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
 const dateLabel = (value) => new Date(value).toLocaleString("tr-TR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
+async function fetchBinanceDepthSnapshot(symbol) {
+  const url = new URL("https://fapi.binance.com/fapi/v1/depth");
+  url.searchParams.set("symbol", symbol);
+  url.searchParams.set("limit", "20");
+  const response = await fetch(url);
+  if (!response.ok) throw new Error("Binance depth " + symbol + " HTTP " + response.status);
+  const payload = await response.json();
+  const bids = (payload.bids || []).slice(0, 10).map(([price, quantity]) => [Number(price), Number(quantity)]);
+  const asks = (payload.asks || []).slice(0, 10).map(([price, quantity]) => [Number(price), Number(quantity)]);
+  if (!bids.length || !asks.length || ![...bids, ...asks].every(([price, quantity]) =>
+    Number.isFinite(price) && price > 0 && Number.isFinite(quantity) && quantity > 0
+  )) throw new Error("Binance depth " + symbol + " geçersiz.");
+  const bestBid = Math.max(...bids.map(([price]) => price));
+  const bestAsk = Math.min(...asks.map(([price]) => price));
+  if (!(bestAsk > bestBid)) throw new Error("Binance depth " + symbol + " crossed/invalid book.");
+  const bidDepth10Usd = bids.reduce((sum, [price, quantity]) => sum + price * quantity, 0);
+  const askDepth10Usd = asks.reduce((sum, [price, quantity]) => sum + price * quantity, 0);
+  const total = bidDepth10Usd + askDepth10Usd;
+  return {
+    bestBid,
+    bestAsk,
+    spreadPct: ((bestAsk - bestBid) / ((bestAsk + bestBid) / 2)) * 100,
+    bidDepth10Usd,
+    askDepth10Usd,
+    depthImbalance: total > 0 ? (bidDepth10Usd - askDepth10Usd) / total : null,
+    lastUpdateId: Number(payload.lastUpdateId),
+    observedAt: Date.now()
+  };
+}
+
 async function fetchBinanceHistory(path, symbol, startTime, endTime, period, limit) {
   const url = new URL("https://fapi.binance.com" + path);
   url.searchParams.set("symbol", symbol);
