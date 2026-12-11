@@ -33,3 +33,15 @@ The server binds to Railway's injected \`PORT\` and serves the built dashboard. 
 ## Billing
 
 Check the Railway plan and usage meter before enabling a paid subscription or increasing resources. Do not assume a deployed 24/7 service is free.
+
+## Cloudflare Workers market intelligence secrets
+
+The Worker can fetch three public market-intelligence sources. Configure these optional secrets in the Cloudflare Worker settings (Settings → Variables and Secrets → Add → Secret):
+
+- `COINGECKO_DEMO_API_KEY`: CoinGecko Demo API key.
+- `COINMARKETCAP_API_KEY`: CoinMarketCap Basic API key.
+- Crypto.com public market data requires no key.
+
+Do not add these values to GitHub, `.env.example`, client-side code or this chat. After adding the secrets, redeploy the Worker and check `/api/health` for configuration flags and `/api/intelligence` for per-provider status.
+
+The adapter caches CoinGecko data for 10 minutes, CoinMarketCap derivatives/liquidations for 15 minutes, and Crypto.com order books for 60 seconds within a warm Worker isolate. In-memory caches are best-effort and may reset when an isolate is recycled. CoinMarketCap free Basic plan has a monthly credit limit; avoid running multiple independent deployments against the same key without checking account usage.
