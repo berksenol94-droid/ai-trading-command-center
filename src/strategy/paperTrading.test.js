@@ -66,3 +66,17 @@ test("WAIT signals never open positions", () => {
   const next=processPaperSnapshot(state,[market("BTCUSDT",100,now)],[signal("BTCUSDT","WAIT")],now);
   assert.equal(next.positions.length,0);
 });
+
+test("portfolio exposure cannot exceed the global 3x leverage cap", () => {
+  const now=Date.now();
+  const state=createPaperState({ startingBalance:100, riskPerTrade:0.5, maxLeverage:3 });
+  state.enabled=true;
+  const next=processPaperSnapshot(
+    state,
+    [market("BTCUSDT",100,now), market("ETHUSDT",100,now)],
+    [signal("BTCUSDT","LONG"), signal("ETHUSDT","LONG")],
+    now
+  );
+  const exposure=next.positions.reduce((sum,p)=>sum+p.remainingQty*p.entry,0);
+  assert.ok(exposure <= 300.01);
+});
