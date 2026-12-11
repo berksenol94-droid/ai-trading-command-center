@@ -52,3 +52,13 @@ AI confidence scores are descriptive model outputs, not calibrated probabilities
 ## Audit trail
 
 Record timestamps, data snapshot identifiers, strategy version, model id, AI output, validation results, simulated fills, fees, slippage, exit reason and PnL. Never record credentials.
+
+
+## Derivatives and liquidation-crowding research
+
+- Historical derivatives-aware tests may use Binance public OI statistics, funding history, taker buy/sell volume and global long/short account ratio.
+- Derivatives observations must be joined as-of the decision timestamp. Taker-volume rows are available only after their documented period has completed; future rows must never be used.
+- The filter classifies a crowded-side risk proxy from rising OI plus funding and global account-ratio agreement. It is not an observed liquidation-price map.
+- Do not infer exact future liquidation prices or dollar amounts from OI, funding or account ratios alone. Historical per-account leverage and liquidation prices are not present in these public aggregate endpoints.
+- Current liquidation totals, public order-book snapshots and market-wide aggregations must not be inserted into historical candles. Record them prospectively for forward paper observation only.
+- The enriched strategy must be compared to the technical baseline on identical candles, fees, slippage and risk limits. A higher result on one 30-day sample is not proof of an edge.
