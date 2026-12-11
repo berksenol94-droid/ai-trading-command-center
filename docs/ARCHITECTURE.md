@@ -62,3 +62,10 @@ Gemini must not calculate authoritative balances, position quantities, fills, re
 - The derivatives-aware evaluator is a veto/confirmation layer over the existing technical candidate. It checks taker-flow alignment and flags a side as crowded only when OI is building and funding plus global long/short ratio agree.
 - The baseline and overlay are backtested separately on the same price series and simulated execution assumptions.
 - Current CoinMarketCap rolling liquidation totals, CoinGecko aggregate data and Crypto.com order books cannot be retroactively used in the historical run. No actual liquidation-price heatmap is claimed.
+
+## Forward-only market telemetry
+
+- The browser polls a Binance USDⓈ-M top-20 depth snapshot alongside 5m/15m/1h/4h closed candles. It summarizes the best bid/ask spread and top-10 bid/ask notional imbalance; this REST snapshot is not a synchronized streaming order book.
+- Every five minutes, the browser stores a compact observation of Binance depth, CoinGecko 24h context, CoinMarketCap rolling liquidation totals and Crypto.com order-book imbalance in `localStorage`.
+- The log is capped at 2,016 samples (roughly seven days) and only records while the dashboard is open. It is a prospective paper-observation dataset, not a backfill and not server-side 24/7 monitoring.
+- These current-only observations are not passed into historical backtest candles. Their predictive value must be evaluated on later outcomes after enough samples have accumulated.
