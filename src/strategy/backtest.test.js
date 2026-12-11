@@ -95,12 +95,13 @@ test("stop gap uses the worse candle open instead of the stop price", () => {
   const candles = [
     candle(0),
     candle(1),
-    candle(2, { open: 98.5, high: 99.2, low: 98.1, close: 98.7 })
+    candle(2, { open: 100, high: 100.4, low: 99.6, close: 100 }),
+    candle(3, { open: 98.5, high: 99.2, low: 98.1, close: 98.7 })
   ];
   const result = runBacktest({
     candlesBySymbol: { BTCUSDT: candles },
     startTime: candles[1].closeTime,
-    endTime: candles[2].closeTime,
+    endTime: candles[3].closeTime,
     evaluator: longEvaluator
   });
   assert.equal(result.trades.length, 1);
