@@ -198,6 +198,7 @@ function App() {
   const [backtestError, setBacktestError] = useState("");
   const [backtestResult, setBacktestResult] = useState(null);
   const [derivativesBacktestResult, setDerivativesBacktestResult] = useState(null);
+  const [leverageComparisonResults, setLeverageComparisonResults] = useState(null);
   const [storageReady] = useState(() => {
     try { const key = "__paper_storage_test__"; localStorage.setItem(key, "1"); localStorage.removeItem(key); return true; }
     catch { return false; }
@@ -357,7 +358,7 @@ function App() {
   const togglePaper = () => setPaperState((previous) => ({ ...previous, enabled: !previous.enabled }));
   const resetPaper = () => { if (window.confirm("Sanal bakiye, açık pozisyonlar ve işlem geçmişi sıfırlansın mı?")) setPaperState(createPaperState()); };
   const executeHistoricalBacktest = async () => {
-    setBacktestLoading(true); setBacktestError(""); setBacktestResult(null); setDerivativesBacktestResult(null);
+    setBacktestLoading(true); setBacktestError(""); setBacktestResult(null); setDerivativesBacktestResult(null); setLeverageComparisonResults(null);
     try {
       const now = Date.now();
       const intervalMs = 5 * 60 * 1000;
@@ -390,6 +391,21 @@ function App() {
         endTime,
         settings: { startingBalance: 100 }
       });
+      const leverageComparison = [3, 5, 10, 20].map((leverage) => {
+        const result = runHistoricalBacktest({
+          candlesBySymbol,
+          startTime: testStart,
+          endTime,
+          settings: { startingBalance: 100, maxLeverage: leverage }
+        });
+        return {
+          leverage,
+          metrics: result.metrics,
+          period: result.period,
+          trades: result.trades.length
+        };
+      });
+
       const enhanced = runHistoricalBacktest({
         candlesBySymbol,
         derivativesBySymbol,
@@ -405,6 +421,7 @@ function App() {
         globalLongShort: data.globalLongShort.length,
         funding: data.funding.length
       }]));
+      setLeverageComparisonResults(leverageComparison);
       setBacktestResult({
         ...baseline,
         dataSource: "Binance USDⓈ-M Futures · 5m candles",
@@ -529,6 +546,22 @@ function App() {
       <div className="paper-toolbar"><div><strong>Test aralığı: Binance türev verisinin desteklediği ortak dönem</strong><small>Binance'in 30 günlük türev veri sınırı ve 8 saatlik indikatör/türev ısınması nedeniyle test yaklaşık 29 gün 16 saat sürer. Gerçek emir gönderilmez.</small></div><div className="paper-actions"><button className="primary-button" onClick={executeHistoricalBacktest} disabled={backtestLoading}>{backtestLoading ? "Geçmiş veriler alınıyor ve test ediliyor…" : "İki stratejiyi karşılaştır"}</button></div></div>
       {backtestError && <div className="alert error-alert">{backtestError}</div>}
       {backtestLoading && <div className="notice">BTC, ETH ve SOL için 5 dakikalık mumlar ile 2 saatlik OI, funding, taker ve global long/short geçmişi indiriliyor. İki strateji aynı veri üzerinde karşılaştırılıyor; sekmeyi kapatmayın.</div>}
+      {leverageComparisonResults && <section className="model-comparison-section">
+        <div className="paper-subheading"><strong>Kaldıraç karşılaştırması · Aynı strateji</strong><span>100 USDT başlangıç · Aynı sinyaller, mumlar ve maliyetler</span></div>
+        <div className="table-wrap"><table className="data-table">
+          <thead><tr><th>Kaldıraç</th><th>Son bakiye</th><th>Net PnL</th><th>İşlem</th><th>Kazanma</th><th>Profit factor</th><th>Maks. düşüş</th></tr></thead>
+          <tbody>{leverageComparisonResults.map((item) => <tr key={item.leverage}>
+            <td><strong>{item.leverage}x</strong></td>
+            <td>{currency(item.metrics.endingBalance, 2)} USDT</td>
+            <td>{(item.metrics.netPnl >= 0 ? "+" : "") + currency(item.metrics.netPnl, 2)} USDT</td>
+            <td>{item.metrics.totalTrades}</td>
+            <td>{currency(item.metrics.winRatePct, 1)}%</td>
+            <td>{currency(item.metrics.profitFactor, 2)}</td>
+            <td>{currency(item.metrics.maxDrawdownPct, 2)}%</td>
+          </tr>)}</tbody>
+        </table></div>
+        <small>Aynı sinyal akışıyla kaldıraç tavanının etkisi ölçülür. Bu simülasyon borsanın gerçek bakım marjı, fonlama ve likidasyon motorunu tam olarak modellemez; sonuçlar canlı performans garantisi değildir.</small>
+      </section>}
       {backtestResult && <>
         <div className="analysis-meta">{backtestResult.dataSource} · {dateLabel(backtestResult.period.start)} – {dateLabel(backtestResult.period.end)} · Her varlıkta {backtestResult.period.candlesPerSymbol.toLocaleString("tr-TR")} ortak mum</div>
         <div className="analysis-meta">2 saatlik geçmiş: {Object.entries(derivativesBacktestResult?.derivativesData || {}).map(([symbol, rows]) => symbol.replace("USDT", "") + " OI " + rows.openInterestRows + " · Taker " + rows.takerFlowRows + " · L/S " + rows.globalLongShortRows + " · Funding " + rows.fundingRows).join(" | ")}</div>
