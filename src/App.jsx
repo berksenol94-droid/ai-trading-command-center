@@ -5,6 +5,19 @@ import { createPaperState, getPaperMetrics, processPaperSnapshot, closePaperPosi
 import { runBacktest as runHistoricalBacktest, DAY_MS } from "./strategy/backtest.js";
 
 const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
+const formatCompact = (value) => value == null || !Number.isFinite(value)
+  ? "—"
+  : new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 }).format(value);
+const percent = (value, digits = 2) => value == null || !Number.isFinite(value)
+  ? "—"
+  : (value > 0 ? "+" : "") + currency(value, digits) + "%";
+const providerStatusLabel = (status) => ({
+  CONNECTED: "BAĞLI",
+  NEEDS_API_KEY: "API ANAHTARI GEREKLİ",
+  ERROR: "HATA",
+  NO_MATCHING_MARKETS: "EŞLEŞEN PİYASA YOK",
+  LOADING: "YÜKLENİYOR"
+}[status] || "BİLİNMİYOR");
 const currency = (value, digits = 2) =>
   value == null || !Number.isFinite(value) ? "—"
     : new Intl.NumberFormat("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
@@ -64,6 +77,9 @@ function decisionClass(decision) { return decision === "LONG" ? "signal-long" : 
 function App() {
   const [snapshot, setSnapshot] = useState(null);
   const [health, setHealth] = useState(null);
+  const [intelligence, setIntelligence] = useState(null);
+  const [intelligenceError, setIntelligenceError] = useState("");
+  const [intelligenceLoading, setIntelligenceLoading] = useState(false);
   const [selectedSymbol, setSelectedSymbol] = useState("BTCUSDT");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -134,15 +150,33 @@ function App() {
     try { const response = await fetch("/api/health"); if (response.ok) setHealth(await response.json()); }
     catch { setHealth(null); }
   }, []);
+  const loadIntelligence = useCallback(async () => {
+    setIntelligenceLoading(true);
+    try {
+      const response = await fetch("/api/intelligence", { headers: { "Accept": "application/json" } });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.message || "Piyasa istihbaratı alınamadı.");
+      setIntelligence(payload);
+      setIntelligenceError("");
+    } catch (err) {
+      setIntelligenceError(err.message || "Piyasa istihbaratı bağlantısı başarısız.");
+    } finally {
+      setIntelligenceLoading(false);
+    }
+  }, []);
   useEffect(() => {
     try { localStorage.setItem("ai-trading-paper-v1", JSON.stringify(paperState)); setPaperStorageError(""); }
     catch { setPaperStorageError("Tarayıcı depolaması kullanılamıyor. Güvenlik için yeni paper işlemleri devre dışı bırakılmalıdır."); }
   }, [paperState]);
   useEffect(() => {
-    loadMarket(); loadHealth();
-    const timer = window.setInterval(() => { loadMarket(); loadHealth(); }, 30000);
-    return () => window.clearInterval(timer);
-  }, [loadMarket, loadHealth]);
+    loadMarket(); loadHealth(); loadIntelligence();
+    const marketTimer = window.setInterval(() => { loadMarket(); loadHealth(); }, 30000);
+    const intelligenceTimer = window.setInterval(() => { loadIntelligence(); }, 60000);
+    return () => {
+      window.clearInterval(marketTimer);
+      window.clearInterval(intelligenceTimer);
+    };
+  }, [loadMarket, loadHealth, loadIntelligence]);
 
   const selected = snapshot?.symbols?.find((item) => item.symbol === selectedSymbol);
   const radarResults = useMemo(() => (snapshot?.symbols || []).map((market) => evaluateMarket(market)), [snapshot]);
@@ -188,7 +222,11 @@ function App() {
   const runAnalysis = async () => {
     setAiLoading(true); setAiError(""); setAnalysis(null);
     try {
-      const response = await fetch("/api/ai/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ symbol: selectedSymbol, market: selected }) });
+      const response = await fetch("/api/ai/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+        symbol: selectedSymbol,
+        market: selected,
+        marketIntelligence: intelligence?.symbols?.[selectedSymbol] || null
+      }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || "Gemini analizi başarısız.");
       setAnalysis(data);
@@ -210,6 +248,48 @@ function App() {
         <div className="card-bottom"><span>1s trend</span><span className={"trend " + (item?.trend1h === "UP" ? "up" : item?.trend1h === "DOWN" ? "down" : "")}>{item ? trendLabel(item.trend1h) : "—"}</span></div>
       </button>;
     })}</div></section>
+    <section className="section-block intelligence-section">
+      <div className="section-heading">
+        <div><div className="eyebrow">CROSS-MARKET INTELLIGENCE</div><h2>Piyasa istihbaratı</h2></div>
+        <div className="hero-actions">
+          <span className="muted">{intelligence?.generatedAt ? "Son kontrol " + new Date(intelligence.generatedAt).toLocaleTimeString("tr-TR") : intelligenceLoading ? "Veriler yükleniyor…" : "Veri bekleniyor"}</span>
+          <button className="secondary-button" onClick={loadIntelligence} disabled={intelligenceLoading}>{intelligenceLoading ? "Yükleniyor…" : "↻ İstihbaratı yenile"}</button>
+        </div>
+      </div>
+      <div className="provider-status-row">
+        {[
+          ["CoinGecko", intelligence?.providers?.coingecko?.status],
+          ["CoinMarketCap", intelligence?.providers?.coinmarketcap?.status],
+          ["Crypto.com", intelligence?.providers?.cryptoCom?.status]
+        ].map(([name, status]) => <div className="provider-status" key={name}><span>{name}</span><b className={"provider-state " + (status === "CONNECTED" ? "connected" : status === "NEEDS_API_KEY" ? "needs-key" : "provider-warn")}>{providerStatusLabel(status)}</b></div>)}
+      </div>
+      {intelligenceError && <div className="alert error-alert">{intelligenceError}</div>}
+      <div className="intel-table-wrap">
+        <table className="intel-table">
+          <thead><tr><th>Varlık</th><th>CoinGecko · 24s değişim</th><th>Global hacim</th><th>CMC · Binance OI</th><th>Funding</th><th>Likidasyon · 1s (Long / Short)</th><th>Crypto.com · Emir baskısı</th></tr></thead>
+          <tbody>{SYMBOLS.map((symbol) => {
+            const item = intelligence?.symbols?.[symbol];
+            const cg = item?.coingecko;
+            const cmc = item?.coinmarketcap;
+            const derivatives = cmc?.derivatives;
+            const liquidation = cmc?.liquidations;
+            const book = item?.cryptoCom;
+            return <tr key={symbol}>
+              <td><strong>{symbol.replace("USDT", "")}</strong></td>
+              <td className={cg?.change24hPct > 0 ? "positive" : cg?.change24hPct < 0 ? "negative" : ""}>{percent(cg?.change24hPct)}</td>
+              <td>{cg?.volume24hUsd == null ? "—" : "$" + formatCompact(cg.volume24hUsd)}</td>
+              <td><span>{derivatives?.openInterest == null ? "—" : "$" + formatCompact(derivatives.openInterest)}</span><small>{derivatives?.exchange ? derivatives.exchange + (derivatives.isBinance ? " · Binance" : " · diğer borsa") : cmc?.derivatives === null ? "Binance perpetual eşleşmesi yok" : "CMC verisi bekleniyor"}</small></td>
+              <td>{derivatives?.fundingRate == null ? "—" : percent(derivatives.fundingRate * 100, 4)}</td>
+              <td><span className="positive">{liquidation?.long1hUsd == null ? "—" : "$" + formatCompact(liquidation.long1hUsd)}</span><small className="negative">{liquidation?.short1hUsd == null ? "—" : "$" + formatCompact(liquidation.short1hUsd)}</small></td>
+              <td><span className={book?.depthImbalance > 0 ? "positive" : book?.depthImbalance < 0 ? "negative" : ""}>{book?.depthImbalance == null ? "—" : percent(book.depthImbalance * 100, 1)}</span><small>{book?.spreadPct == null ? "Emir defteri yok" : "Spread " + percent(book.spreadPct, 3) + " · " + book.instrument}</small></td>
+            </tr>;
+          })}</tbody>
+        </table>
+      </div>
+      <div className="intel-note">
+        CoinGecko genel piyasa hacmi/değişimini, CoinMarketCap türev ve likidasyon verisini, Crypto.com kendi borsasının emir defterini sağlar. Crypto.com defteri Binance defteri değildir. Bu veriler şu aşamada analiz ve teyit amaçlıdır; deterministik LONG/SHORT kararını tek başına değiştirmez. API anahtarları bağlanana kadar ilgili kaynaklar eksik görünebilir.
+      </div>
+    </section>
     <section className="section-block radar-section">
       <div className="section-heading"><div><div className="eyebrow">DETERMINISTIC STRATEGY SCANNER · v0.1.0</div><h2>Fırsat radarı</h2></div><span className="muted">Çoklu zaman dilimi · deneysel paper sinyali</span></div>
       <div className="radar-grid">{radarResults.length ? radarResults.map((signal) => (
