@@ -63,3 +63,12 @@ test("invalid numeric values fail closed", () => {
   assert.equal(result.decision, "WAIT");
   assert.equal(result.status, "DATA_INCOMPLETE");
 });
+
+test("bearish RSI in bullish range does not add bullish points", () => {
+  const input = market(-1);
+  input.timeframes["5m"].rsi14 = 58;
+  input.timeframes["15m"].rsi14 = 58;
+  const result = evaluateMarket(input);
+  assert.equal(result.decision, "SHORT");
+  assert.equal(result.score, -91);
+});
