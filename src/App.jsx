@@ -305,11 +305,11 @@ function App() {
           const liquidations = item.coinmarketcap?.liquidations;
           return [symbol, {
             price: market?.price ?? null,
-            binanceBook: liveMarket?.binanceBook ? {
-              spreadPct: liveMarket.binanceBook.spreadPct,
-              bidDepth10Usd: liveMarket.binanceBook.bidDepth10Usd,
-              askDepth10Usd: liveMarket.binanceBook.askDepth10Usd,
-              depthImbalance: liveMarket.binanceBook.depthImbalance
+            binanceBook: market?.binanceBook ? {
+              spreadPct: market.binanceBook.spreadPct,
+              bidDepth10Usd: market.binanceBook.bidDepth10Usd,
+              askDepth10Usd: market.binanceBook.askDepth10Usd,
+              depthImbalance: market.binanceBook.depthImbalance
             } : null,
             coinGecko: item.coingecko ? {
               change24hPct: item.coingecko.change24hPct,
