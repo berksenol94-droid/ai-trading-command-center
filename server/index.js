@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getMarketSnapshot } from "./market.js";
 import { requestMarketCommentary } from "./ai.js";
+import { loadMarketIntelligence } from "../worker/marketIntelligence.js";
 
 const app = express();
 const port = Number(process.env.PORT) || 3000;
@@ -32,8 +33,26 @@ app.get("/api/health", (_req, res) => {
     status: "ok",
     mode: "ANALYSIS_ONLY",
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+    marketProviders: {
+      coingeckoConfigured: Boolean(process.env.COINGECKO_DEMO_API_KEY),
+      coinmarketcapConfigured: Boolean(process.env.COINMARKETCAP_API_KEY),
+      cryptoComPublicData: true
+    },
     timestamp: new Date().toISOString()
   });
+});
+
+app.get("/api/intelligence", async (_req, res) => {
+  try {
+    const snapshot = await loadMarketIntelligence(process.env);
+    res.set("Cache-Control", "private, max-age=15");
+    res.json(snapshot);
+  } catch (error) {
+    res.status(502).json({
+      error: "MARKET_INTELLIGENCE_UNAVAILABLE",
+      message: error.message || "Unable to retrieve public market intelligence."
+    });
+  }
 });
 
 app.get("/api/market", async (req, res) => {
@@ -57,6 +76,12 @@ app.post("/api/ai/analyze", async (req, res) => {
   try {
     const snapshot = await getMarketSnapshot();
     const market = snapshot.symbols.find((item) => item.symbol === symbol);
+    try {
+      const intelligence = await loadMarketIntelligence(process.env);
+      market.marketIntelligence = intelligence.symbols?.[symbol] || null;
+    } catch {
+      market.marketIntelligence = null;
+    }
     const result = await requestMarketCommentary(market);
     res.json(result);
   } catch (error) {
