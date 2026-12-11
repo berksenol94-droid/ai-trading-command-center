@@ -1,0 +1,359 @@
+import { calculateIndicators } from "../../server/indicators.js";
+import { evaluateMarket } from "./scanner.js";
+
+export const BACKTEST_DEFAULTS = Object.freeze({
+  startingBalance: 100,
+  riskPerTrade: 0.005,
+  dailyLossLimit: 0.015,
+  maxLeverage: 3,
+  feeRate: 0.0004,
+  slippageRate: 0.0002,
+  maxOpenPositions: 3,
+  minNetRewardRisk: 2,
+  candlesToFetchDays: 45,
+  testDays: 30
+});
+
+const finite = (value) => typeof value === "number" && Number.isFinite(value);
+const round = (value, digits = 6) => Number(Number(value).toFixed(digits));
+const DAY_MS = 24 * 60 * 60 * 1000;
+const FIVE_MINUTES = 5 * 60 * 1000;
+
+function normalizeCandles(input) {
+  const byOpen = new Map();
+  for (const candle of input || []) {
+    const values = [candle.openTime, candle.open, candle.high, candle.low, candle.close, candle.volume, candle.closeTime];
+    if (!values.every(finite) || candle.open <= 0 || candle.close <= 0 || candle.high < candle.low || candle.closeTime <= candle.openTime) continue;
+    byOpen.set(candle.openTime, { ...candle });
+  }
+  return [...byOpen.values()].sort((a, b) => a.openTime - b.openTime);
+}
+
+/** Aggregate only complete 5m groups; incomplete higher-timeframe candles are excluded. */
+export function aggregateCandles(candles, intervalMinutes) {
+  if (![15, 60, 240].includes(intervalMinutes)) throw new Error("Desteklenmeyen zaman dilimi.");
+  const intervalMs = intervalMinutes * 60 * 1000;
+  const expected = intervalMinutes / 5;
+  const groups = new Map();
+  for (const candle of candles) {
+    const bucket = Math.floor(candle.openTime / intervalMs) * intervalMs;
+    if (!groups.has(bucket)) groups.set(bucket, []);
+    groups.get(bucket).push(candle);
+  }
+  const result = [];
+  for (const [openTime, group] of [...groups.entries()].sort((a, b) => a[0] - b[0])) {
+    group.sort((a, b) => a.openTime - b.openTime);
+    if (group.length !== expected) continue;
+    let contiguous = true;
+    for (let i = 1; i < group.length; i += 1) {
+      if (group[i].openTime !== group[i - 1].openTime + FIVE_MINUTES) contiguous = false;
+    }
+    if (!contiguous || group[0].openTime !== openTime) continue;
+    result.push({
+      openTime,
+      open: group[0].open,
+      high: Math.max(...group.map((item) => item.high)),
+      low: Math.min(...group.map((item) => item.low)),
+      close: group[group.length - 1].close,
+      volume: group.reduce((sum, item) => sum + item.volume, 0),
+      closeTime: group[group.length - 1].closeTime
+    });
+  }
+  return result;
+}
+
+function marketIndicators(frames, symbol, candle) {
+  const timeframes = {};
+  for (const timeframe of ["5m", "15m", "1h", "4h"]) {
+    const series = frames[timeframe];
+    timeframes[timeframe] = calculateIndicators(series.slice(-160));
+  }
+  return {
+    symbol,
+    price: candle.close,
+    candles: [candle],
+    timeframes
+  };
+}
+
+function closeFill(side, rawPrice, slippageRate) {
+  return side === "LONG" ? rawPrice * (1 - slippageRate) : rawPrice * (1 + slippageRate);
+}
+
+function currentEquity(balance, positions, marks, feeRate) {
+  const unrealized = positions.reduce((sum, position) => {
+    const price = marks[position.symbol] ?? position.entry;
+    const direction = position.side === "LONG" ? 1 : -1;
+    const gross = (price - position.entry) * direction * position.remainingQty;
+    const estimatedExitFee = Math.abs(price * position.remainingQty) * feeRate;
+    return sum + gross - estimatedExitFee;
+  }, 0);
+  return balance + unrealized;
+}
+
+function summarise(trades, startingBalance, endingBalance, maxDrawdownPct, fees, slippage, perSymbol) {
+  const closed = trades.filter((trade) => trade.status === "CLOSED");
+  const wins = closed.filter((trade) => trade.netPnl > 0);
+  const losses = closed.filter((trade) => trade.netPnl < 0);
+  const grossWins = wins.reduce((sum, trade) => sum + trade.netPnl, 0);
+  const grossLosses = Math.abs(losses.reduce((sum, trade) => sum + trade.netPnl, 0));
+  const profitFactor = grossLosses > 0 ? grossWins / grossLosses : grossWins > 0 ? null : 0;
+  let lossStreak = 0;
+  let maxLossStreak = 0;
+  for (const trade of [...closed].sort((a, b) => a.closedAt - b.closedAt)) {
+    lossStreak = trade.netPnl < 0 ? lossStreak + 1 : 0;
+    maxLossStreak = Math.max(maxLossStreak, lossStreak);
+  }
+  return {
+    startingBalance: round(startingBalance, 2),
+    endingBalance: round(endingBalance, 2),
+    netPnl: round(endingBalance - startingBalance, 4),
+    returnPct: round(((endingBalance / startingBalance) - 1) * 100, 3),
+    maxDrawdownPct: round(maxDrawdownPct, 3),
+    totalTrades: closed.length,
+    wins: wins.length,
+    losses: losses.length,
+    winRatePct: closed.length ? round((wins.length / closed.length) * 100, 2) : 0,
+    profitFactor: profitFactor === null ? null : round(profitFactor, 3),
+    averageWin: wins.length ? round(grossWins / wins.length, 4) : 0,
+    averageLoss: losses.length ? round(-grossLosses / losses.length, 4) : 0,
+    expectancyPerTrade: closed.length ? round(closed.reduce((sum, trade) => sum + trade.netPnl, 0) / closed.length, 4) : 0,
+    maxConsecutiveLosses: maxLossStreak,
+    estimatedFees: round(fees, 4),
+    estimatedSlippage: round(slippage, 4),
+    perSymbol
+  };
+}
+
+/**
+ * Historical, closed-candle simulation. Signals are calculated at candle close,
+ * entries occur at the next 5m candle open, and stop/target conflicts use stop-first.
+ * The evaluator injection is intended for deterministic unit tests only.
+ */
+export function runBacktest({
+  candlesBySymbol,
+  startTime,
+  endTime,
+  settings: overrides = {},
+  evaluator = evaluateMarket
+}) {
+  const settings = { ...BACKTEST_DEFAULTS, ...overrides };
+  if (!(settings.startingBalance > 0) || !(settings.riskPerTrade > 0) ||
+      !(settings.maxLeverage > 0) || !(settings.feeRate >= 0) ||
+      !(settings.slippageRate >= 0)) {
+    throw new Error("Backtest risk settings geçersiz.");
+  }
+  const symbols = Object.keys(candlesBySymbol || {});
+  if (!symbols.length) throw new Error("Simülasyon için mum verisi bulunamadı.");
+  const data = Object.fromEntries(symbols.map((symbol) => {
+    const five = normalizeCandles(candlesBySymbol[symbol]);
+    return [symbol, {
+      "5m": five,
+      "15m": aggregateCandles(five, 15),
+      "1h": aggregateCandles(five, 60),
+      "4h": aggregateCandles(five, 240),
+      byClose: new Map(five.map((candle) => [candle.closeTime, candle])),
+      pointers: { "5m": -1, "15m": -1, "1h": -1, "4h": -1 }
+    }];
+  }));
+  const sharedTimes = [...data[symbols[0]]["5m"]]
+    .map((candle) => candle.closeTime)
+    .filter((time) => time >= startTime && time <= endTime)
+    .filter((time) => symbols.every((symbol) => data[symbol].byClose.has(time)));
+  if (sharedTimes.length < 2) throw new Error("Seçilen aralıkta ortak ve eşleşen 5 dakikalık mum sayısı yetersiz.");
+
+  let balance = settings.startingBalance;
+  let dayStartEquity = settings.startingBalance;
+  let currentDay = "";
+  let peakEquity = settings.startingBalance;
+  let maxDrawdownPct = 0;
+  let totalFees = 0;
+  let totalSlippage = 0;
+  let dailyLocked = false;
+  let positions = [];
+  const trades = [];
+  const pending = {};
+  const perSymbol = Object.fromEntries(symbols.map((symbol) => [symbol, { trades: 0, wins: 0, netPnl: 0 }]));
+  let lastMarks = {};
+
+  function applyExit(position, qty, rawPrice, reason, candleTime) {
+    if (!(qty > 0)) return;
+    const fill = closeFill(position.side, rawPrice, settings.slippageRate);
+    const direction = position.side === "LONG" ? 1 : -1;
+    const gross = (fill - position.entry) * direction * qty;
+    const fee = Math.abs(fill * qty) * settings.feeRate;
+    const net = gross - fee;
+    balance += net;
+    position.netPnl += net;
+    position.remainingQty = Math.max(0, position.remainingQty - qty);
+    totalFees += fee;
+    totalSlippage += Math.abs(fill - rawPrice) * qty;
+    position.lastExitPrice = fill;
+    if (position.remainingQty <= 1e-10) {
+      const trade = trades.find((item) => item.id === position.tradeId);
+      if (trade) {
+        trade.netPnl = round(position.netPnl, 6);
+        trade.exitPrice = round(fill, 8);
+        trade.exitReason = reason;
+        trade.closedAt = candleTime;
+        trade.status = "CLOSED";
+        trade.durationMs = candleTime - trade.openedAt;
+        perSymbol[position.symbol].trades += 1;
+        perSymbol[position.symbol].netPnl += trade.netPnl;
+        if (trade.netPnl > 0) perSymbol[position.symbol].wins += 1;
+      }
+      positions = positions.filter((item) => item.id !== position.id);
+    }
+  }
+
+  function tryOpen(symbol, bar, signal, now) {
+    const plan = signal?.tradePlan;
+    if (!plan || !["LONG", "SHORT"].includes(signal.decision)) return;
+    if (positions.some((position) => position.symbol === symbol) || positions.length >= settings.maxOpenPositions) return;
+    const equity = currentEquity(balance, positions, lastMarks, settings.feeRate);
+    const riskBudget = equity * settings.riskPerTrade;
+    const stopDistance = Math.abs(bar.open - plan.stop);
+    if (!(stopDistance > 0) || !finite(riskBudget)) return;
+    const usedNotional = positions.reduce((sum, position) => sum + position.remainingQty * (lastMarks[position.symbol] || position.entry), 0);
+    const availableNotional = Math.max(0, equity * settings.maxLeverage - usedNotional);
+    const rawQty = riskBudget / stopDistance;
+    const qty = Math.min(rawQty, availableNotional / bar.open);
+    if (!(qty > 0) || !finite(qty)) return;
+    const entryFill = signal.decision === "LONG"
+      ? bar.open * (1 + settings.slippageRate)
+      : bar.open * (1 - settings.slippageRate);
+    const notional = entryFill * qty;
+    const entryFee = notional * settings.feeRate;
+    const estimateRisk = stopDistance + bar.open * settings.feeRate + plan.stop * settings.feeRate
+      + bar.open * settings.slippageRate + plan.stop * settings.slippageRate;
+    const rewardDistance = Math.abs(plan.target2 - bar.open);
+    const estimateReward = rewardDistance - bar.open * settings.feeRate - plan.target2 * settings.feeRate
+      - bar.open * settings.slippageRate - plan.target2 * settings.slippageRate;
+    const netRR = estimateRisk > 0 ? estimateReward / estimateRisk : 0;
+    if (notional > equity * settings.maxLeverage + 1e-8 || entryFee >= balance || netRR < settings.minNetRewardRisk) return;
+
+    const id = symbol + "-" + now;
+    balance -= entryFee;
+    totalFees += entryFee;
+    totalSlippage += Math.abs(entryFill - bar.open) * qty;
+    const trade = {
+      id, symbol, side: signal.decision, status: "OPEN",
+      openedAt: now, entryPrice: round(entryFill, 8), initialQty: round(qty, 10),
+      notional: round(notional, 4), leverage: round(notional / equity, 3),
+      stop: round(plan.stop, 8), target1: round(plan.target1, 8), target2: round(plan.target2, 8),
+      riskBudget: round(riskBudget, 4), entryFee: round(entryFee, 6),
+      netRewardRisk: round(netRR, 3), netPnl: -entryFee, partialExits: []
+    };
+    trades.unshift(trade);
+    positions.push({
+      id, tradeId: id, symbol, side: signal.decision, entry: entryFill,
+      initialQty: qty, remainingQty: qty, stop: plan.stop, target1: plan.target1,
+      target2: plan.target2, target1Done: false, netPnl: -entryFee
+    });
+  }
+
+  for (let index = 0; index < sharedTimes.length; index += 1) {
+    const time = sharedTimes[index];
+    const date = new Date(time).toISOString().slice(0, 10);
+    if (date !== currentDay) {
+      currentDay = date;
+      dayStartEquity = currentEquity(balance, positions, lastMarks, settings.feeRate);
+      dailyLocked = false;
+      for (const symbol of symbols) delete pending[symbol];
+    }
+    const bars = Object.fromEntries(symbols.map((symbol) => [symbol, data[symbol].byClose.get(time)]));
+    lastMarks = Object.fromEntries(symbols.map((symbol) => [symbol, bars[symbol].open]));
+
+    // Signals from the previous closed candle are filled at this candle's open.
+    for (const symbol of symbols) {
+      if (pending[symbol] && !dailyLocked) tryOpen(symbol, bars[symbol], pending[symbol], time - FIVE_MINUTES + 1);
+      delete pending[symbol];
+    }
+
+    // Evaluate every open position against the full current candle. If stop and target
+    // are both touched, stop-first is the conservative assumption.
+    for (const position of [...positions]) {
+      const candle = bars[position.symbol];
+      const isLong = position.side === "LONG";
+      const stopHit = isLong ? candle.low <= position.stop : candle.high >= position.stop;
+      const target1Hit = !position.target1Done && (isLong ? candle.high >= position.target1 : candle.low <= position.target1);
+      const target2Hit = isLong ? candle.high >= position.target2 : candle.low <= position.target2;
+      if (stopHit) {
+        applyExit(position, position.remainingQty, position.stop, position.target1Done ? "BREAKEVEN_STOP" : "STOP_LOSS", time);
+      } else if (target2Hit) {
+        if (target1Hit && !position.target1Done) {
+          const partialQty = Math.min(position.remainingQty, position.initialQty * 0.5);
+          applyExit(position, partialQty, position.target1, "TAKE_PROFIT_1", time);
+          position.target1Done = true;
+          if (positions.includes(position)) position.stop = position.entry;
+        }
+        if (positions.includes(position)) applyExit(position, position.remainingQty, position.target2, "TAKE_PROFIT_2", time);
+      } else if (target1Hit) {
+        const partialQty = Math.min(position.remainingQty, position.initialQty * 0.5);
+        applyExit(position, partialQty, position.target1, "TAKE_PROFIT_1", time);
+        position.target1Done = true;
+        if (positions.includes(position)) position.stop = position.entry;
+      }
+    }
+
+    lastMarks = Object.fromEntries(symbols.map((symbol) => [symbol, bars[symbol].close]));
+    const equity = currentEquity(balance, positions, lastMarks, settings.feeRate);
+    peakEquity = Math.max(peakEquity, equity);
+    if (peakEquity > 0) maxDrawdownPct = Math.max(maxDrawdownPct, ((peakEquity - equity) / peakEquity) * 100);
+    if (equity <= dayStartEquity * (1 - settings.dailyLossLimit)) dailyLocked = true;
+
+    // Compute indicators strictly from candles completed by this timestamp.
+    for (const symbol of symbols) {
+      const item = data[symbol];
+      for (const timeframe of ["5m", "15m", "1h", "4h"]) {
+        const series = item[timeframe];
+        let pointer = item.pointers[timeframe];
+        while (pointer + 1 < series.length && series[pointer + 1].closeTime <= time) pointer += 1;
+        item.pointers[timeframe] = pointer;
+      }
+      if (positions.some((position) => position.symbol === symbol) || dailyLocked) continue;
+      const frames = {};
+      for (const timeframe of ["5m", "15m", "1h", "4h"]) {
+        const series = item[timeframe];
+        const end = item.pointers[timeframe] + 1;
+        frames[timeframe] = end > 0 ? series.slice(Math.max(0, end - 160), end) : [];
+      }
+      const market = marketIndicators(frames, symbol, bars[symbol]);
+      const signal = evaluator(market);
+      if (["LONG", "SHORT"].includes(signal?.decision) && signal.tradePlan) pending[symbol] = signal;
+    }
+  }
+
+  // Liquidate any remaining paper positions at the final observed close.
+  const finalTime = sharedTimes[sharedTimes.length - 1];
+  for (const position of [...positions]) {
+    const finalBar = data[position.symbol].byClose.get(finalTime);
+    if (finalBar) applyExit(position, position.remainingQty, finalBar.close, "END_OF_TEST", finalTime);
+  }
+  const stats = summarise(
+    trades, settings.startingBalance, balance, maxDrawdownPct, totalFees, totalSlippage,
+    Object.fromEntries(Object.entries(perSymbol).map(([symbol, item]) => [symbol, {
+      ...item,
+      netPnl: round(item.netPnl, 4),
+      winRatePct: item.trades ? round(item.wins / item.trades * 100, 2) : 0
+    }]))
+  );
+  return {
+    mode: "HISTORICAL_PAPER_BACKTEST",
+    strategyVersion: "0.1.0",
+    period: { start: sharedTimes[0], end: finalTime, candlesPerSymbol: sharedTimes.length },
+    settings: {
+      startingBalance: settings.startingBalance,
+      riskPerTrade: settings.riskPerTrade,
+      dailyLossLimit: settings.dailyLossLimit,
+      maxLeverage: settings.maxLeverage,
+      feeRate: settings.feeRate,
+      slippageRate: settings.slippageRate,
+      minNetRewardRisk: settings.minNetRewardRisk
+    },
+    metrics: stats,
+    trades: trades.filter((trade) => trade.status === "CLOSED").sort((a, b) => b.openedAt - a.openedAt)
+  };
+}
+
+export { DAY_MS, FIVE_MINUTES };
