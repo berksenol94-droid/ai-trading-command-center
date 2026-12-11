@@ -52,3 +52,13 @@ Gemini must not calculate authoritative balances, position quantities, fills, re
 - Crypto.com order-book snapshots belong to Crypto.com. They must never be described as Binance order-book depth.
 - These feeds are initially contextual and are not added to deterministic signal scores until historical availability, timestamps and out-of-sample predictive value have been validated. Current snapshots must never be injected into historical backtests.
 - Provider polling uses independent caches and missing sources do not fabricate values or stop unrelated providers.
+
+
+## Historical derivatives overlay
+
+- Browser-side backtest retrieves 2h public OI, taker buy/sell volume and global long/short account ratio for each tracked symbol, plus funding-rate history.
+- The test requires sufficient rows; it fails closed rather than running with missing derivatives history.
+- OI, global ratio and funding records are joined by their documented timestamps. Taker rows are considered available at period end, not their start timestamp.
+- The derivatives-aware evaluator is a veto/confirmation layer over the existing technical candidate. It checks taker-flow alignment and flags a side as crowded only when OI is building and funding plus global long/short ratio agree.
+- The baseline and overlay are backtested separately on the same price series and simulated execution assumptions.
+- Current CoinMarketCap rolling liquidation totals, CoinGecko aggregate data and Crypto.com order books cannot be retroactively used in the historical run. No actual liquidation-price heatmap is claimed.
