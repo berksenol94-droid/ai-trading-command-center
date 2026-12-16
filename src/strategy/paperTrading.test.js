@@ -123,3 +123,35 @@ test("invalid TP1/TP2 ordering is rejected", () => {
   const next = processPaperSnapshot(state, [market("BTCUSDT", 100, now)], [invalid], now);
   assert.equal(next.positions.length, 0);
 });
+
+test("daily loss limit blocks new paper entries and records a risk lock", () => {
+  const now = Date.now();
+  const state = createPaperState({ startingBalance: 100, dailyLossLimit: 0.015 });
+  state.enabled = true;
+  state.balance = 98.4;
+  state.dayStartEquity = 100;
+  const next = processPaperSnapshot(
+    state,
+    [market("BTCUSDT", 100, now)],
+    [signal("BTCUSDT", "LONG", 100)],
+    now
+  );
+  assert.equal(next.positions.length, 0);
+  assert.equal(next.trades.length, 0);
+  assert.equal(next.dailyLockRecorded, true);
+  assert.ok(next.events.some((event) => event.type === "RISK_LOCK"));
+});
+
+test("paper trading remains disabled unless explicitly enabled", () => {
+  const now = Date.now();
+  const state = createPaperState();
+  const next = processPaperSnapshot(
+    state,
+    [market("BTCUSDT", 100, now)],
+    [signal("BTCUSDT", "LONG", 100)],
+    now
+  );
+  assert.equal(next.enabled, false);
+  assert.equal(next.positions.length, 0);
+  assert.equal(next.trades.length, 0);
+});
