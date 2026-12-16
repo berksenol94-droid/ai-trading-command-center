@@ -228,10 +228,20 @@ test("WIFUSDT scanner candidates can open fee-aware paper positions", () => {
   const now = Date.now();
   const state = createPaperState({ startingBalance: 100, riskPerTrade: 0.005 });
   state.enabled = true;
+  const entry = 0.5;
+  const wifSignal = {
+    ...signal("WIFUSDT", "LONG", entry),
+    tradePlan: {
+      entry,
+      stop: entry * 0.98,
+      target1: entry * 1.04,
+      target2: entry * 1.06
+    }
+  };
   const opened = processPaperSnapshot(
     state,
-    [market("WIFUSDT", 0.5, now)],
-    [signal("WIFUSDT", "LONG", 0.5)],
+    [market("WIFUSDT", entry, now)],
+    [wifSignal],
     now
   );
   assert.equal(opened.positions.length, 1);
