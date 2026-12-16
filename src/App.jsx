@@ -269,7 +269,7 @@ function App() {
     try {
       const response = await fetch("/api/account/binance", { credentials: "same-origin", headers: { "Accept": "application/json" } });
       const payload = await response.json();
-      if (!response.ok) throw new Error(payload.message || "Binance hesabı okunamadı.");
+      if (!response.ok) { if (response.status !== 401) throw new Error(payload.message || "Binance hesabı okunamadı."); setAccountData(null); setAccountError(""); return; }
       setAccountData(payload);
       setAccountError("");
     } catch (err) {
@@ -307,6 +307,7 @@ function App() {
       setAccountError("");
     }
   }, []);
+  useEffect(() => { if (health?.binanceReadOnlyAccountConfigured) loadPrivateAccount(); }, [health, loadPrivateAccount]);
   const loadIntelligence = useCallback(async () => {
     setIntelligenceLoading(true);
     try {
