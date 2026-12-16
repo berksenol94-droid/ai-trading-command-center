@@ -123,3 +123,102 @@ test("invalid TP1/TP2 ordering is rejected", () => {
   const next = processPaperSnapshot(state, [market("BTCUSDT", 100, now)], [invalid], now);
   assert.equal(next.positions.length, 0);
 });
+
+test("daily loss limit blocks new paper entries and records a risk lock", () => {
+  const now = Date.now();
+  const state = createPaperState({ startingBalance: 100, dailyLossLimit: 0.015 });
+  state.enabled = true;
+  state.balance = 98.4;
+  state.dayStartEquity = 100;
+  const next = processPaperSnapshot(
+    state,
+    [market("BTCUSDT", 100, now)],
+    [signal("BTCUSDT", "LONG", 100)],
+    now
+  );
+  assert.equal(next.positions.length, 0);
+  assert.equal(next.trades.length, 0);
+  assert.equal(next.dailyLockRecorded, true);
+  assert.ok(next.events.some((event) => event.type === "RISK_LOCK"));
+});
+
+test("paper trading remains disabled unless explicitly enabled", () => {
+  const now = Date.now();
+  const state = createPaperState();
+  const next = processPaperSnapshot(
+    state,
+    [market("BTCUSDT", 100, now)],
+    [signal("BTCUSDT", "LONG", 100)],
+    now
+  );
+  assert.equal(next.enabled, false);
+  assert.equal(next.positions.length, 0);
+  assert.equal(next.trades.length, 0);
+});
+
+test("entry and exit fees plus slippage are reflected exactly once in closed trade PnL", () => {
+  for (const side of ["LONG", "SHORT"]) {
+    const now = Date.now();
+    const state = createPaperState({ startingBalance: 100 });
+    state.enabled = true;
+    const opened = processPaperSnapshot(
+      state,
+      [market("BTCUSDT", 100, now)],
+      [signal("BTCUSDT", side, 100)],
+      now
+    );
+    assert.equal(opened.positions.length, 1);
+    const position = opened.positions[0];
+    const trade = opened.trades[0];
+    const entryFee = position.entry * position.initialQty * opened.settings.feeRate;
+    assert.ok(Math.abs(opened.balance - (100 - entryFee)) < 1e-8);
+    const exitMarketPrice = side === "LONG" ? 101 : 99;
+    const exitFill = side === "LONG"
+      ? exitMarketPrice * (1 - opened.settings.slippageRate)
+      : exitMarketPrice * (1 + opened.settings.slippageRate);
+    const gross = (exitFill - position.entry) * (side === "LONG" ? 1 : -1) * position.remainingQty;
+    const exitFee = Math.abs(exitFill * position.remainingQty) * opened.settings.feeRate;
+    const expectedNet = -entryFee + gross - exitFee;
+    const closed = closePaperPosition(opened, "BTCUSDT", exitMarketPrice);
+    assert.equal(closed.positions.length, 0);
+    assert.equal(closed.trades[0].status, "CLOSED");
+    assert.ok(Math.abs(closed.trades[0].netPnl - expectedNet) < 1e-6);
+    assert.ok(Math.abs((closed.balance - 100) - expectedNet) < 1e-6);
+    assert.ok(Math.abs(getPaperMetrics(closed).realizedPnl - expectedNet) < 1e-4);
+    assert.equal(trade.entryFee, opened.trades[0].entryFee);
+  }
+});
+
+test("open-position equity marks include estimated exit fees without charging them to balance", () => {
+  const now = Date.now();
+  const state = createPaperState({ startingBalance: 100 });
+  state.enabled = true;
+  const opened = processPaperSnapshot(state, [market("BTCUSDT", 100, now)], [signal()], now);
+  const position = opened.positions[0];
+  const expectedExitFee = position.lastPrice * position.remainingQty * opened.settings.feeRate;
+  const actualEntryFee = position.entry * position.initialQty * opened.settings.feeRate;
+  assert.ok(Math.abs(opened.balance - (100 - actualEntryFee)) < 1e-8);
+  const markToMarket = (position.lastPrice - position.entry) * position.remainingQty;
+  assert.ok(Math.abs(getPaperMetrics(opened).equity - (opened.balance + markToMarket - expectedExitFee)) < 1e-4);
+});
+
+test("position sizing keeps stop-out loss within risk budget after fees and slippage", () => {
+  for (const side of ["LONG", "SHORT"]) {
+    const now = Date.now();
+    const state = createPaperState({ startingBalance: 100, riskPerTrade: 0.005 });
+    state.enabled = true;
+    const opened = processPaperSnapshot(
+      state,
+      [market("BTCUSDT", 100, now)],
+      [signal("BTCUSDT", side, 100)],
+      now
+    );
+    assert.equal(opened.positions.length, 1);
+    const position = opened.positions[0];
+    const trade = opened.trades[0];
+    const stopped = closePaperPosition(opened, "BTCUSDT", position.stop, "STOP_LOSS");
+    const actualLoss = -stopped.trades[0].netPnl;
+    assert.ok(actualLoss <= trade.riskBudget + 1e-6,
+      side + " stop-out loss " + actualLoss + " exceeded risk budget " + trade.riskBudget);
+  }
+});
