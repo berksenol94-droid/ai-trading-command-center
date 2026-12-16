@@ -1,7 +1,8 @@
 import { calculateIndicators } from "./indicators.js";
 
 const BASE_URL = "https://fapi.binance.com";
-const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
+export const MARKET_SYMBOLS = Object.freeze(["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"]);
+const SYMBOLS = MARKET_SYMBOLS;
 const TIMEFRAMES = ["5m", "15m", "1h", "4h"];
 const cache = { value: null, expiresAt: 0, pending: null };
 
