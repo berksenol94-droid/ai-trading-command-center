@@ -200,3 +200,24 @@ test("open-position equity marks include estimated exit fees without charging th
   const markToMarket = (position.lastPrice - position.entry) * position.remainingQty;
   assert.ok(Math.abs(getPaperMetrics(opened).equity - (opened.balance + markToMarket - expectedExitFee)) < 1e-6);
 });
+
+test("position sizing keeps stop-out loss within risk budget after fees and slippage", () => {
+  for (const side of ["LONG", "SHORT"]) {
+    const now = Date.now();
+    const state = createPaperState({ startingBalance: 100, riskPerTrade: 0.005 });
+    state.enabled = true;
+    const opened = processPaperSnapshot(
+      state,
+      [market("BTCUSDT", 100, now)],
+      [signal("BTCUSDT", side, 100)],
+      now
+    );
+    assert.equal(opened.positions.length, 1);
+    const position = opened.positions[0];
+    const trade = opened.trades[0];
+    const stopped = closePaperPosition(opened, "BTCUSDT", position.stop, "STOP_LOSS");
+    const actualLoss = -stopped.trades[0].netPnl;
+    assert.ok(actualLoss <= trade.riskBudget + 1e-6,
+      side + " stop-out loss " + actualLoss + " exceeded risk budget " + trade.riskBudget);
+  }
+});
