@@ -15,6 +15,18 @@ export function hasValidAccountAccessToken(provided, expected) {
   return safeEqual(provided, expected);
 }
 
+export function getAccountSessionCookie(cookieHeader, isProduction = false) {
+  if (typeof cookieHeader !== "string") return "";
+  const expectedName = isProduction ? "__Secure-binance_ro=" : "binance_ro=";
+  const pair = cookieHeader.split(";").map((part) => part.trim()).find((part) => part.startsWith(expectedName));
+  if (!pair) return "";
+  try {
+    return decodeURIComponent(pair.slice(pair.indexOf("=") + 1));
+  } catch {
+    return "";
+  }
+}
+
 export function createAccountSession(secret, now = Date.now()) {
   const expiresAt = Math.floor(now / 1000) + SESSION_TTL_SECONDS;
   const payload = String(expiresAt);
