@@ -197,5 +197,6 @@ test("open-position equity marks include estimated exit fees without charging th
   const position = opened.positions[0];
   const expectedExitFee = position.lastPrice * position.remainingQty * opened.settings.feeRate;
   assert.ok(Math.abs(opened.balance - (100 - opened.trades[0].entryFee)) < 1e-8);
-  assert.ok(Math.abs(getPaperMetrics(opened).equity - (opened.balance - expectedExitFee)) < 1e-6);
+  const markToMarket = (position.lastPrice - position.entry) * position.remainingQty;
+  assert.ok(Math.abs(getPaperMetrics(opened).equity - (opened.balance + markToMarket - expectedExitFee)) < 1e-6);
 });
