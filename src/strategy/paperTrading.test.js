@@ -222,3 +222,22 @@ test("position sizing keeps stop-out loss within risk budget after fees and slip
       side + " stop-out loss " + actualLoss + " exceeded risk budget " + trade.riskBudget);
   }
 });
+
+
+test("WIFUSDT scanner candidates can open fee-aware paper positions", () => {
+  const now = Date.now();
+  const state = createPaperState({ startingBalance: 100, riskPerTrade: 0.005 });
+  state.enabled = true;
+  const opened = processPaperSnapshot(
+    state,
+    [market("WIFUSDT", 0.5, now)],
+    [signal("WIFUSDT", "LONG", 0.5)],
+    now
+  );
+  assert.equal(opened.positions.length, 1);
+  assert.equal(opened.positions[0].symbol, "WIFUSDT");
+  assert.ok(opened.trades[0].netRewardRisk >= opened.settings.minNetRewardRisk);
+  const stopped = closePaperPosition(opened, "WIFUSDT", opened.positions[0].stop, "STOP_LOSS");
+  assert.equal(stopped.positions.length, 0);
+  assert.ok(-stopped.trades[0].netPnl <= opened.trades[0].riskBudget + 1e-6);
+});
