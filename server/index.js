@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { getMarketSnapshot } from "./market.js";
 import { requestMarketCommentary } from "./ai.js";
 import { loadMarketIntelligence } from "../worker/marketIntelligence.js";
+import { getBinanceReadOnlyAccount, hasValidAccountAccessToken } from "./binanceAccount.js";
 
 const app = express();
 const port = Number(process.env.PORT) || 3000;
@@ -33,6 +34,7 @@ app.get("/api/health", (_req, res) => {
     status: "ok",
     mode: "ANALYSIS_ONLY",
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+    binanceReadOnlyAccountConfigured: Boolean(process.env.BINANCE_API_KEY && process.env.BINANCE_API_SECRET && process.env.BINANCE_ACCOUNT_ACCESS_TOKEN),
     marketProviders: {
       coingeckoConfigured: Boolean(process.env.COINGECKO_DEMO_API_KEY),
       coinmarketcapConfigured: Boolean(process.env.COINMARKETCAP_API_KEY),
@@ -42,7 +44,25 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
-app.get("/api/intelligence", async (_req, res) => {
+
+app.get("/api/account/binance", async (req, res) => {
+  const expectedToken = process.env.BINANCE_ACCOUNT_ACCESS_TOKEN;
+  const providedToken = req.get("x-account-access-token") || "";
+  if (!expectedToken || !hasValidAccountAccessToken(providedToken, expectedToken)) {
+    return res.status(401).json({ error: "UNAUTHORIZED", message: "Account access is not authorized." });
+  }
+  try {
+    const account = await getBinanceReadOnlyAccount(process.env);
+    res.set("Cache-Control", "no-store");
+    res.json(account);
+  } catch (error) {
+    res.status(error.statusCode || 502).json({
+      error: "BINANCE_ACCOUNT_UNAVAILABLE",
+      message: error.message || "Unable to retrieve Binance account data."
+    });
+  }
+});
+\napp.get("/api/intelligence", async (_req, res) => {
   try {
     const snapshot = await loadMarketIntelligence(process.env);
     res.set("Cache-Control", "private, max-age=15");
