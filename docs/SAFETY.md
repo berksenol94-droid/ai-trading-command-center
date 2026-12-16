@@ -62,3 +62,15 @@ Record timestamps, data snapshot identifiers, strategy version, model id, AI out
 - Do not infer exact future liquidation prices or dollar amounts from OI, funding or account ratios alone. Historical per-account leverage and liquidation prices are not present in these public aggregate endpoints.
 - Current liquidation totals, public order-book snapshots and market-wide aggregations must not be inserted into historical candles. Record them prospectively for forward paper observation only.
 - The enriched strategy must be compared to the technical baseline on identical candles, fees, slippage and risk limits. A higher result on one 30-day sample is not proof of an edge.
+
+
+## Binance private account visibility (read-only)
+
+- The optional account adapter uses only signed GET USER_DATA endpoints: `/fapi/v3/balance` and `/fapi/v3/positionRisk`.
+- The adapter has no order placement, cancellation, leverage-setting, transfer or withdrawal implementation.
+- Use a dedicated Binance API key with **Enable Reading** only. Do not enable Spot & Margin Trading, Futures Trading, withdrawals or transfers.
+- Restrict the Binance key to the deployment's verified static outbound IP where possible. Do not assume a hosting provider has a static egress IP without confirming it.
+- Store `BINANCE_API_KEY`, `BINANCE_API_SECRET` and `BINANCE_ACCOUNT_ACCESS_TOKEN` only in the hosting provider's server-side secret manager. Never place them in GitHub, browser code, logs or chat.
+- The private account route additionally requires the separate `x-account-access-token` header and returns `Cache-Control: no-store`. Keep it behind HTTPS and do not expose the access token to browser bundles.
+- The adapter uses Binance server time and a 5-second `recvWindow` for signed requests. Credentials are never sent to Gemini.
+- A successful response proves that read-only account data can be fetched; it does not enable live trading or authorize an order.
