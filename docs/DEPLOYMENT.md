@@ -55,6 +55,6 @@ Add these values only in the Railway service Variables panel (server-side secret
 - `BINANCE_API_SECRET`: matching secret.
 - `BINANCE_ACCOUNT_ACCESS_TOKEN`: a separate long random token used to protect the app's private account endpoint.
 
-In Binance API Management, do not enable trading, withdrawals or transfers. Add an IP restriction only after confirming the service's actual static outbound IP; do not guess the egress IP. The app route is `GET /api/account/binance` and requires the `x-account-access-token` header. It returns read-only Futures USDT balance and open positions. The dashboard does not currently provide an account-token input, so do not paste the token into browser code or a public browser console. This endpoint is for a trusted server-side client until an authenticated dashboard session is implemented.
+In Binance API Management, do not enable trading, withdrawals or transfers. Add an IP restriction only after confirming the service's actual static outbound IP; do not guess the egress IP. The dashboard provides a short-lived login flow: `POST /api/account/session` accepts the separate app access token and sets a 15-minute HttpOnly, SameSite=Strict cookie; `GET /api/account/binance` then returns read-only Futures USDT balance and open positions. The token is held only in the input state and is cleared after login; it is not stored in localStorage or exposed to Gemini. The login route is rate-limited. Use HTTPS in production.
 
 If credentials are missing, the route is unavailable. No live order endpoint is included.
