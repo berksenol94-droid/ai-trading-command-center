@@ -22,8 +22,6 @@ jobs:
         run: npm run build
       - name: Validate Cloudflare Worker bundle
         run: npx --yes wrangler@latest deploy --dry-run
-      - name: Build production Docker image
-        run: docker build -t ai-trading-command-center:ci .
       - name: Reject committed local secret files
         run: |
           if git ls-files | grep -E '(^|/)[.]env($|[.])' | grep -v '^[.]env[.]example$'; then
@@ -36,3 +34,17 @@ jobs:
             echo "Potential credential pattern found. Review before merging."
             exit 1
           fi
+      - name: Build production Docker image (retry transient registry failures)
+        run: |
+          for attempt in 1 2 3; do
+            if docker build -t ai-trading-command-center:ci .; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              delay=$((attempt * 20))
+              echo "Docker build failed; retrying in ${delay}s (attempt $((attempt + 1))/3)."
+              sleep "$delay"
+            fi
+          done
+          echo "Docker image build failed after 3 attempts."
+          exit 1
