@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { getMarketSnapshot } from "./market.js";
 import { requestMarketCommentary } from "./ai.js";
 import { loadMarketIntelligence } from "../worker/marketIntelligence.js";
-import { getBinanceReadOnlyAccount, hasValidAccountAccessToken, createAccountSession, isValidAccountSession } from "./binanceAccount.js";
+import { getBinanceReadOnlyAccount, hasValidAccountAccessToken, createAccountSession, isValidAccountSession, getAccountSessionCookie } from "./binanceAccount.js";
 
 const app = express();
 const port = Number(process.env.PORT) || 3000;
@@ -44,7 +44,6 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
-
 const accountLoginAttempts = new Map();
 function isSameOriginAccountRequest(req) {
   const origin = req.get("origin");
@@ -57,13 +56,6 @@ function isSameOriginAccountRequest(req) {
   } catch {
     return false;
   }
-}
-function accountSessionCookie(req) {
-  const raw = req.headers.cookie || "";
-  const pair = raw.split(";").map((part) => part.trim()).find((part) => part.startsWith("__Secure-binance_ro=") || part.startsWith("binance_ro="));
-  if (!pair) return "";
-  try { return decodeURIComponent(pair.slice(pair.indexOf("=") + 1)); }
-  catch { return ""; }
 }
 function accountRateLimitExceeded(key, now) {
   const recent = (accountLoginAttempts.get(key) || []).filter((time) => now - time < 60000);
@@ -114,7 +106,7 @@ app.delete("/api/account/session", (req, res) => {
 });
 
 app.get("/api/account/binance", async (req, res) => {
-  const session = accountSessionCookie(req);
+  const session = getAccountSessionCookie(req.headers.cookie, process.env.NODE_ENV === "production");
   const expectedToken = process.env.BINANCE_ACCOUNT_ACCESS_TOKEN;
   res.set("Cache-Control", "no-store");
   if (!expectedToken || !isValidAccountSession(session, expectedToken)) {
