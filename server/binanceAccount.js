@@ -99,7 +99,11 @@ export function normalizeFuturesAccount({ balances, positions }) {
     crossWalletBalance: numberOrNull(usdt?.crossWalletBalance),
     unrealizedProfit: numberOrNull(usdt?.crossUnPnl),
     positions: positions
-      .filter((item) => numberOrNull(item.positionAmt) !== 0)
+      .filter((item) => item && typeof item.symbol === "string" && item.symbol.length > 0)
+      .filter((item) => {
+        const quantity = numberOrNull(item.positionAmt);
+        return quantity !== null && quantity !== 0;
+      })
       .map((item) => ({
         symbol: String(item.symbol || ""),
         side: Number(item.positionAmt) > 0 ? "LONG" : "SHORT",
