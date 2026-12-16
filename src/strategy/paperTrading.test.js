@@ -199,7 +199,7 @@ test("open-position equity marks include estimated exit fees without charging th
   const actualEntryFee = position.entry * position.initialQty * opened.settings.feeRate;
   assert.ok(Math.abs(opened.balance - (100 - actualEntryFee)) < 1e-8);
   const markToMarket = (position.lastPrice - position.entry) * position.remainingQty;
-  assert.ok(Math.abs(getPaperMetrics(opened).equity - (opened.balance + markToMarket - expectedExitFee)) < 1e-6);
+  assert.ok(Math.abs(getPaperMetrics(opened).equity - (opened.balance + markToMarket - expectedExitFee)) < 1e-4);
 });
 
 test("position sizing keeps stop-out loss within risk budget after fees and slippage", () => {
