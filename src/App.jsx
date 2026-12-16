@@ -6,7 +6,8 @@ import { createPaperState, getPaperMetrics, processPaperSnapshot, closePaperPosi
 import { runBacktest as runHistoricalBacktest, DAY_MS } from "./strategy/backtest.js";
 import { evaluateMarketWithDerivatives, DERIVATIVE_PERIOD_MS } from "./strategy/derivativesIntelligence.js";
 
-const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
+const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"];
+const BACKTEST_SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
 const formatCompact = (value) => value == null || !Number.isFinite(value)
   ? "—"
   : new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 }).format(value);
@@ -417,11 +418,11 @@ function App() {
       const testStart = derivativesStart + 8 * 60 * 60 * 1000;
       const downloadStart = Math.floor((testStart - 15 * DAY_MS) / intervalMs) * intervalMs;
       const endTime = now - 1;
-      const entries = await Promise.all(SYMBOLS.map(async (symbol) => [
+      const entries = await Promise.all(BACKTEST_SYMBOLS.map(async (symbol) => [
         symbol,
         await fetchHistoricalCandles(symbol, downloadStart, endTime)
       ]));
-      const derivativesEntries = await Promise.all(SYMBOLS.map(async (symbol) => [
+      const derivativesEntries = await Promise.all(BACKTEST_SYMBOLS.map(async (symbol) => [
         symbol,
         await fetchHistoricalDerivatives(symbol, derivativesStart, endTime)
       ]));
