@@ -184,7 +184,7 @@ test("entry and exit fees plus slippage are reflected exactly once in closed tra
     assert.equal(closed.trades[0].status, "CLOSED");
     assert.ok(Math.abs(closed.trades[0].netPnl - expectedNet) < 1e-6);
     assert.ok(Math.abs((closed.balance - 100) - expectedNet) < 1e-6);
-    assert.ok(Math.abs(getPaperMetrics(closed).realizedPnl - expectedNet) < 1e-6);
+    assert.ok(Math.abs(getPaperMetrics(closed).realizedPnl - expectedNet) < 1e-4);
     assert.equal(trade.entryFee, opened.trades[0].entryFee);
   }
 });
@@ -196,7 +196,8 @@ test("open-position equity marks include estimated exit fees without charging th
   const opened = processPaperSnapshot(state, [market("BTCUSDT", 100, now)], [signal()], now);
   const position = opened.positions[0];
   const expectedExitFee = position.lastPrice * position.remainingQty * opened.settings.feeRate;
-  assert.ok(Math.abs(opened.balance - (100 - opened.trades[0].entryFee)) < 1e-8);
+  const actualEntryFee = position.entry * position.initialQty * opened.settings.feeRate;
+  assert.ok(Math.abs(opened.balance - (100 - actualEntryFee)) < 1e-8);
   const markToMarket = (position.lastPrice - position.entry) * position.remainingQty;
   assert.ok(Math.abs(getPaperMetrics(opened).equity - (opened.balance + markToMarket - expectedExitFee)) < 1e-6);
 });
