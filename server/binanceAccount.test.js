@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hasValidAccountAccessToken, normalizeFuturesAccount, signQuery, createAccountSession, isValidAccountSession } from "./binanceAccount.js";
+import { hasValidAccountAccessToken, normalizeFuturesAccount, signQuery, createAccountSession, isValidAccountSession, getAccountSessionCookie } from "./binanceAccount.js";
 
 test("signQuery creates a SHA-256 HMAC signature", () => {
   const signed = signQuery({ timestamp: "123", recvWindow: "5000" }, "secret");
@@ -11,6 +11,15 @@ test("account access token comparison rejects missing and mismatched tokens", ()
   assert.equal(hasValidAccountAccessToken("correct", "correct"), true);
   assert.equal(hasValidAccountAccessToken("wrong", "correct"), false);
   assert.equal(hasValidAccountAccessToken("", "correct"), false);
+});
+
+test("production accepts only the Secure-prefixed session cookie", () => {
+  const value = "1800000900.signature";
+  assert.equal(getAccountSessionCookie("__Secure-binance_ro=" + encodeURIComponent(value), true), value);
+  assert.equal(getAccountSessionCookie("binance_ro=" + encodeURIComponent(value), true), "");
+  assert.equal(getAccountSessionCookie("binance_ro=" + encodeURIComponent(value), false), value);
+  assert.equal(getAccountSessionCookie("__Secure-binance_ro=" + encodeURIComponent(value), false), "");
+  assert.equal(getAccountSessionCookie(undefined, true), "");
 });
 
 test("normalizer returns only non-zero futures positions and safe account fields", () => {
