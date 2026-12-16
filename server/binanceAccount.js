@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 
 const BASE_URL = "https://fapi.binance.com";
 const RECV_WINDOW = 5000;
+const SESSION_TTL_SECONDS = 900;
 
 function safeEqual(left, right) {
   if (typeof left !== "string" || typeof right !== "string" || !left || !right) return false;
