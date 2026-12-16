@@ -46,6 +46,18 @@ app.get("/api/health", (_req, res) => {
 
 
 const accountLoginAttempts = new Map();
+function isSameOriginAccountRequest(req) {
+  const origin = req.get("origin");
+  const host = req.get("host");
+  if (!origin || !host) return false;
+  try {
+    const parsed = new URL(origin);
+    if (parsed.host.toLowerCase() !== host.toLowerCase()) return false;
+    return process.env.NODE_ENV !== "production" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
 function accountSessionCookie(req) {
   const raw = req.headers.cookie || "";
   const pair = raw.split(";").map((part) => part.trim()).find((part) => part.startsWith("__Secure-binance_ro=") || part.startsWith("binance_ro="));
@@ -53,15 +65,31 @@ function accountSessionCookie(req) {
   try { return decodeURIComponent(pair.slice(pair.indexOf("=") + 1)); }
   catch { return ""; }
 }
-app.post("/api/account/session", (req, res) => {
-  const now = Date.now();
-  const key = req.ip || "unknown";
+function accountRateLimitExceeded(key, now) {
   const recent = (accountLoginAttempts.get(key) || []).filter((time) => now - time < 60000);
   if (recent.length >= 5) {
-    return res.status(429).json({ error: "RATE_LIMITED", message: "Too many account login attempts. Try again in one minute." });
+    accountLoginAttempts.set(key, recent);
+    return true;
   }
   recent.push(now);
   accountLoginAttempts.set(key, recent);
+  if (accountLoginAttempts.size > 10000) {
+    for (const [entryKey, timestamps] of accountLoginAttempts) {
+      if (!timestamps.some((time) => now - time < 60000)) accountLoginAttempts.delete(entryKey);
+    }
+  }
+  return false;
+}
+app.post("/api/account/session", (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (!isSameOriginAccountRequest(req)) {
+    return res.status(403).json({ error: "ORIGIN_NOT_ALLOWED", message: "Account session requests must come from this dashboard origin." });
+  }
+  const now = Date.now();
+  const key = req.ip || "unknown";
+  if (accountRateLimitExceeded(key, now)) {
+    return res.status(429).json({ error: "RATE_LIMITED", message: "Too many account login attempts. Try again in one minute." });
+  }
   const expectedToken = process.env.BINANCE_ACCOUNT_ACCESS_TOKEN;
   const providedToken = typeof req.body?.accessToken === "string" ? req.body.accessToken : "";
   if (!expectedToken || !hasValidAccountAccessToken(providedToken, expectedToken)) {
@@ -71,27 +99,29 @@ app.post("/api/account/session", (req, res) => {
   const cookieName = process.env.NODE_ENV === "production" ? "__Secure-binance_ro" : "binance_ro";
   const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
   res.set("Set-Cookie", cookieName + "=" + encodeURIComponent(session.value) + "; HttpOnly; SameSite=Strict; Path=/api/account; Max-Age=" + session.maxAge + secure);
-  res.set("Cache-Control", "no-store");
   res.status(200).json({ authenticated: true, expiresIn: session.maxAge });
 });
 
-app.delete("/api/account/session", (_req, res) => {
+app.delete("/api/account/session", (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (!isSameOriginAccountRequest(req)) {
+    return res.status(403).json({ error: "ORIGIN_NOT_ALLOWED", message: "Account session requests must come from this dashboard origin." });
+  }
   const cookieName = process.env.NODE_ENV === "production" ? "__Secure-binance_ro" : "binance_ro";
   const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
   res.set("Set-Cookie", cookieName + "=; HttpOnly; SameSite=Strict; Path=/api/account; Max-Age=0" + secure);
-  res.set("Cache-Control", "no-store");
   res.status(200).json({ authenticated: false });
 });
 
 app.get("/api/account/binance", async (req, res) => {
   const session = accountSessionCookie(req);
   const expectedToken = process.env.BINANCE_ACCOUNT_ACCESS_TOKEN;
+  res.set("Cache-Control", "no-store");
   if (!expectedToken || !isValidAccountSession(session, expectedToken)) {
     return res.status(401).json({ error: "UNAUTHORIZED", message: "Sign in to view private account data." });
   }
   try {
     const account = await getBinanceReadOnlyAccount(process.env);
-    res.set("Cache-Control", "no-store");
     res.json(account);
   } catch (error) {
     res.status(error.statusCode || 502).json({
