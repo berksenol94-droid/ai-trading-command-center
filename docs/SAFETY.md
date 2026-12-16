@@ -69,7 +69,7 @@ Record timestamps, data snapshot identifiers, strategy version, model id, AI out
 - Use a dedicated Binance API key with **Enable Reading** only. Do not enable Spot & Margin Trading, Futures Trading, withdrawals or transfers.
 - Restrict the key to the deployment's verified static outbound IP where possible. Do not assume a hosting provider has a static egress IP without confirming it.
 - Store `BINANCE_API_KEY`, `BINANCE_API_SECRET` and `BINANCE_ACCOUNT_ACCESS_TOKEN` only in the hosting provider's server-side secret manager. Never place them in GitHub, browser code, logs or chat.
-- The app's separate access token is submitted to `POST /api/account/session`, which sets a 15-minute HttpOnly, SameSite=Strict cookie. `GET /api/account/binance` requires that cookie and returns `Cache-Control: no-store`.
+- The app's separate access token is submitted to `POST /api/account/session`, which accepts same-origin requests only and sets a 15-minute HttpOnly, SameSite=Strict cookie. Session creation and logout reject missing, malformed, cross-origin, and (in production) non-HTTPS Origin headers. `GET /api/account/binance` requires the signed cookie and returns `Cache-Control: no-store`, including authorization and upstream-error responses. Login attempts are rate-limited per client IP.
 - Keep the dashboard behind HTTPS. Never expose the app access token or Binance credentials to browser bundles beyond the short-lived login submission; credentials are never sent to Gemini.
 - The adapter uses Binance server time and a 5-second `recvWindow` for signed requests.
 - A successful response proves only that read-only account data can be fetched; it does not enable live trading or authorize an order.
