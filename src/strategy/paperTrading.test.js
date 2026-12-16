@@ -155,3 +155,47 @@ test("paper trading remains disabled unless explicitly enabled", () => {
   assert.equal(next.positions.length, 0);
   assert.equal(next.trades.length, 0);
 });
+
+test("entry and exit fees plus slippage are reflected exactly once in closed trade PnL", () => {
+  for (const side of ["LONG", "SHORT"]) {
+    const now = Date.now();
+    const state = createPaperState({ startingBalance: 100 });
+    state.enabled = true;
+    const opened = processPaperSnapshot(
+      state,
+      [market("BTCUSDT", 100, now)],
+      [signal("BTCUSDT", side, 100)],
+      now
+    );
+    assert.equal(opened.positions.length, 1);
+    const position = opened.positions[0];
+    const trade = opened.trades[0];
+    const entryFee = position.entry * position.initialQty * opened.settings.feeRate;
+    assert.ok(Math.abs(opened.balance - (100 - entryFee)) < 1e-8);
+    const exitMarketPrice = side === "LONG" ? 101 : 99;
+    const exitFill = side === "LONG"
+      ? exitMarketPrice * (1 - opened.settings.slippageRate)
+      : exitMarketPrice * (1 + opened.settings.slippageRate);
+    const gross = (exitFill - position.entry) * (side === "LONG" ? 1 : -1) * position.remainingQty;
+    const exitFee = Math.abs(exitFill * position.remainingQty) * opened.settings.feeRate;
+    const expectedNet = -entryFee + gross - exitFee;
+    const closed = closePaperPosition(opened, "BTCUSDT", exitMarketPrice);
+    assert.equal(closed.positions.length, 0);
+    assert.equal(closed.trades[0].status, "CLOSED");
+    assert.ok(Math.abs(closed.trades[0].netPnl - expectedNet) < 1e-6);
+    assert.ok(Math.abs((closed.balance - 100) - expectedNet) < 1e-6);
+    assert.ok(Math.abs(getPaperMetrics(closed).realizedPnl - expectedNet) < 1e-6);
+    assert.equal(trade.entryFee, opened.trades[0].entryFee);
+  }
+});
+
+test("open-position equity marks include estimated exit fees without charging them to balance", () => {
+  const now = Date.now();
+  const state = createPaperState({ startingBalance: 100 });
+  state.enabled = true;
+  const opened = processPaperSnapshot(state, [market("BTCUSDT", 100, now)], [signal()], now);
+  const position = opened.positions[0];
+  const expectedExitFee = position.lastPrice * position.remainingQty * opened.settings.feeRate;
+  assert.ok(Math.abs(opened.balance - (100 - opened.trades[0].entryFee)) < 1e-8);
+  assert.ok(Math.abs(getPaperMetrics(opened).equity - (opened.balance - expectedExitFee)) < 1e-6);
+});
