@@ -25,7 +25,7 @@ export function createAccountSession(secret, now = Date.now()) {
 export function isValidAccountSession(cookieValue, secret, now = Date.now()) {
   if (typeof cookieValue !== "string" || !secret) return false;
   const [expiresAt, signature, extra] = cookieValue.split(".");
-  if (!expiresAt || !signature || extra !== undefined || !/^\\d+$/.test(expiresAt)) return false;
+  if (!expiresAt || !signature || extra !== undefined || !/^\d+$/.test(expiresAt)) return false;
   const expiry = Number(expiresAt);
   if (!Number.isSafeInteger(expiry) || expiry <= Math.floor(now / 1000)) return false;
   const expected = createHmac("sha256", secret).update(expiresAt).digest("hex");
