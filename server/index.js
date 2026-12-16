@@ -51,11 +51,6 @@ function accountSessionCookie(req) {
   const pair = raw.split(";").map((part) => part.trim()).find((part) => part.startsWith("__Secure-binance_ro=") || part.startsWith("binance_ro="));
   return pair ? decodeURIComponent(pair.slice(pair.indexOf("=") + 1)) : "";
 }
-function accountCookieOptions(maxAge) {
-  return [
-    "__Secure-binance_ro=" + (maxAge ? "" : ""),
-  ];
-}
 app.post("/api/account/session", (req, res) => {
   const now = Date.now();
   const key = req.ip || "unknown";
