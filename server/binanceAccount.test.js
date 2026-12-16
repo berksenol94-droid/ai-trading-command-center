@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hasValidAccountAccessToken, normalizeFuturesAccount, signQuery } from "./binanceAccount.js";
+import { hasValidAccountAccessToken, normalizeFuturesAccount, signQuery, createAccountSession, isValidAccountSession } from "./binanceAccount.js";
 
 test("signQuery creates a SHA-256 HMAC signature", () => {
   const signed = signQuery({ timestamp: "123", recvWindow: "5000" }, "secret");
@@ -26,4 +26,14 @@ test("normalizer returns only non-zero futures positions and safe account fields
   assert.equal(result.positions.length, 1);
   assert.equal(result.positions[0].side, "LONG");
   assert.equal(result.positions[0].symbol, "BTCUSDT");
+});
+
+test("account session is signed, expires, and rejects tampering", () => {
+  const now = 1_800_000_000_000;
+  const session = createAccountSession("session-secret", now);
+  assert.equal(isValidAccountSession(session.value, "session-secret", now), true);
+  assert.equal(isValidAccountSession(session.value, "wrong-secret", now), false);
+  assert.equal(isValidAccountSession(session.value + "x", "session-secret", now), false);
+  assert.equal(isValidAccountSession(session.value, "session-secret", now + 16 * 60 * 1000), false);
+  assert.equal(session.maxAge, 900);
 });
