@@ -49,7 +49,9 @@ const accountLoginAttempts = new Map();
 function accountSessionCookie(req) {
   const raw = req.headers.cookie || "";
   const pair = raw.split(";").map((part) => part.trim()).find((part) => part.startsWith("__Secure-binance_ro=") || part.startsWith("binance_ro="));
-  return pair ? decodeURIComponent(pair.slice(pair.indexOf("=") + 1)) : "";
+  if (!pair) return "";
+  try { return decodeURIComponent(pair.slice(pair.indexOf("=") + 1)); }
+  catch { return ""; }
 }
 app.post("/api/account/session", (req, res) => {
   const now = Date.now();
