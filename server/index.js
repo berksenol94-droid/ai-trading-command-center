@@ -62,7 +62,8 @@ app.get("/api/account/binance", async (req, res) => {
     });
   }
 });
-\napp.get("/api/intelligence", async (_req, res) => {
+
+app.get("/api/intelligence", async (_req, res) => {
   try {
     const snapshot = await loadMarketIntelligence(process.env);
     res.set("Cache-Control", "private, max-age=15");
