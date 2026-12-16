@@ -2,9 +2,9 @@
 
 ## Non-negotiable limits
 
-- This project is paper trading only. Paper automation starts OFF and requires an explicit dashboard action.
-- No real order endpoints, signed Binance requests, transfers or withdrawals.
-- Never store Binance API secrets in the app.
+- The trading engine is paper-trading only. Paper automation starts OFF and requires an explicit dashboard action.
+- No real order placement, cancellation, leverage-setting, transfer or withdrawal endpoint is implemented.
+- Optional Binance private-account access is strictly read-only and uses server-side credentials only; it does not enable live trading.
 - Gemini API key is server-side only and read from GEMINI_API_KEY.
 - Do not send private account data or API credentials to Gemini.
 - Do not log secrets or full request headers.
@@ -53,24 +53,23 @@ AI confidence scores are descriptive model outputs, not calibrated probabilities
 
 Record timestamps, data snapshot identifiers, strategy version, model id, AI output, validation results, simulated fills, fees, slippage, exit reason and PnL. Never record credentials.
 
-
 ## Derivatives and liquidation-crowding research
 
 - Historical derivatives-aware tests may use Binance public OI statistics, funding history, taker buy/sell volume and global long/short account ratio.
 - Derivatives observations must be joined as-of the decision timestamp. Taker-volume rows are available only after their documented period has completed; future rows must never be used.
 - The filter classifies a crowded-side risk proxy from rising OI plus funding and global account-ratio agreement. It is not an observed liquidation-price map.
-- Do not infer exact future liquidation prices or dollar amounts from OI, funding or account ratios alone. Historical per-account leverage and liquidation prices are not present in these public aggregate endpoints.
+- Do not infer exact future liquidation prices or dollar amounts from OI, funding or account ratios alone. Historical per-account leverage and liquidation prices are not present in those public aggregate endpoints.
 - Current liquidation totals, public order-book snapshots and market-wide aggregations must not be inserted into historical candles. Record them prospectively for forward paper observation only.
 - The enriched strategy must be compared to the technical baseline on identical candles, fees, slippage and risk limits. A higher result on one 30-day sample is not proof of an edge.
 
-
 ## Binance private account visibility (read-only)
 
-- The optional account adapter uses only signed GET USER_DATA endpoints: `/fapi/v3/balance` and `/fapi/v3/positionRisk`.
-- The adapter has no order placement, cancellation, leverage-setting, transfer or withdrawal implementation.
+- The optional adapter uses only signed GET USER_DATA endpoints: `/fapi/v3/balance` and `/fapi/v3/positionRisk`.
+- It has no order placement, cancellation, leverage-setting, transfer or withdrawal implementation.
 - Use a dedicated Binance API key with **Enable Reading** only. Do not enable Spot & Margin Trading, Futures Trading, withdrawals or transfers.
-- Restrict the Binance key to the deployment's verified static outbound IP where possible. Do not assume a hosting provider has a static egress IP without confirming it.
+- Restrict the key to the deployment's verified static outbound IP where possible. Do not assume a hosting provider has a static egress IP without confirming it.
 - Store `BINANCE_API_KEY`, `BINANCE_API_SECRET` and `BINANCE_ACCOUNT_ACCESS_TOKEN` only in the hosting provider's server-side secret manager. Never place them in GitHub, browser code, logs or chat.
-- The private account route additionally requires the separate `x-account-access-token` header and returns `Cache-Control: no-store`. Keep it behind HTTPS and do not expose the access token to browser bundles.
-- The adapter uses Binance server time and a 5-second `recvWindow` for signed requests. Credentials are never sent to Gemini.
-- A successful response proves that read-only account data can be fetched; it does not enable live trading or authorize an order.
+- The app's separate access token is submitted to `POST /api/account/session`, which sets a 15-minute HttpOnly, SameSite=Strict cookie. `GET /api/account/binance` requires that cookie and returns `Cache-Control: no-store`.
+- Keep the dashboard behind HTTPS. Never expose the app access token or Binance credentials to browser bundles beyond the short-lived login submission; credentials are never sent to Gemini.
+- The adapter uses Binance server time and a 5-second `recvWindow` for signed requests.
+- A successful response proves only that read-only account data can be fetched; it does not enable live trading or authorize an order.
