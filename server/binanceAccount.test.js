@@ -37,6 +37,23 @@ test("normalizer returns only non-zero futures positions and safe account fields
   assert.equal(result.positions[0].symbol, "BTCUSDT");
 });
 
+test("normalizer ignores malformed and zero-quantity position rows", () => {
+  const result = normalizeFuturesAccount({
+    balances: [],
+    positions: [
+      { symbol: "BTCUSDT", positionAmt: "0" },
+      { symbol: "ETHUSDT", positionAmt: "not-a-number" },
+      { symbol: "SOLUSDT" },
+      { positionAmt: "2" },
+      { symbol: "WIFUSDT", positionAmt: "-3" }
+    ]
+  });
+  assert.equal(result.positions.length, 1);
+  assert.equal(result.positions[0].symbol, "WIFUSDT");
+  assert.equal(result.positions[0].side, "SHORT");
+  assert.equal(result.positions[0].quantity, -3);
+});
+
 test("account session is signed, expires, and rejects tampering", () => {
   const now = 1_800_000_000_000;
   const session = createAccountSession("session-secret", now);
