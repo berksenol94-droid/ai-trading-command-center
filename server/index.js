@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { getMarketSnapshot } from "./market.js";
 import { requestMarketCommentary } from "./ai.js";
 import { loadMarketIntelligence } from "../worker/marketIntelligence.js";
-import { getBinanceReadOnlyAccount, hasValidAccountAccessToken } from "./binanceAccount.js";
+import { getBinanceReadOnlyAccount, hasValidAccountAccessToken, createAccountSession, isValidAccountSession } from "./binanceAccount.js";
 
 const app = express();
 const port = Number(process.env.PORT) || 3000;
@@ -45,11 +45,52 @@ app.get("/api/health", (_req, res) => {
 });
 
 
-app.get("/api/account/binance", async (req, res) => {
+const accountLoginAttempts = new Map();
+function accountSessionCookie(req) {
+  const raw = req.headers.cookie || "";
+  const pair = raw.split(";").map((part) => part.trim()).find((part) => part.startsWith("__Secure-binance_ro=") || part.startsWith("binance_ro="));
+  return pair ? decodeURIComponent(pair.slice(pair.indexOf("=") + 1)) : "";
+}
+function accountCookieOptions(maxAge) {
+  return [
+    "__Secure-binance_ro=" + (maxAge ? "" : ""),
+  ];
+}
+app.post("/api/account/session", (req, res) => {
+  const now = Date.now();
+  const key = req.ip || "unknown";
+  const recent = (accountLoginAttempts.get(key) || []).filter((time) => now - time < 60000);
+  if (recent.length >= 5) {
+    return res.status(429).json({ error: "RATE_LIMITED", message: "Too many account login attempts. Try again in one minute." });
+  }
+  recent.push(now);
+  accountLoginAttempts.set(key, recent);
   const expectedToken = process.env.BINANCE_ACCOUNT_ACCESS_TOKEN;
-  const providedToken = req.get("x-account-access-token") || "";
+  const providedToken = typeof req.body?.accessToken === "string" ? req.body.accessToken : "";
   if (!expectedToken || !hasValidAccountAccessToken(providedToken, expectedToken)) {
     return res.status(401).json({ error: "UNAUTHORIZED", message: "Account access is not authorized." });
+  }
+  const session = createAccountSession(expectedToken);
+  const cookieName = process.env.NODE_ENV === "production" ? "__Secure-binance_ro" : "binance_ro";
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  res.set("Set-Cookie", cookieName + "=" + encodeURIComponent(session.value) + "; HttpOnly; SameSite=Strict; Path=/api/account; Max-Age=" + session.maxAge + secure);
+  res.set("Cache-Control", "no-store");
+  res.status(200).json({ authenticated: true, expiresIn: session.maxAge });
+});
+
+app.delete("/api/account/session", (_req, res) => {
+  const cookieName = process.env.NODE_ENV === "production" ? "__Secure-binance_ro" : "binance_ro";
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  res.set("Set-Cookie", cookieName + "=; HttpOnly; SameSite=Strict; Path=/api/account; Max-Age=0" + secure);
+  res.set("Cache-Control", "no-store");
+  res.status(200).json({ authenticated: false });
+});
+
+app.get("/api/account/binance", async (req, res) => {
+  const session = accountSessionCookie(req);
+  const expectedToken = process.env.BINANCE_ACCOUNT_ACCESS_TOKEN;
+  if (!expectedToken || !isValidAccountSession(session, expectedToken)) {
+    return res.status(401).json({ error: "UNAUTHORIZED", message: "Sign in to view private account data." });
   }
   try {
     const account = await getBinanceReadOnlyAccount(process.env);
