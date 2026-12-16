@@ -45,3 +45,16 @@ The Worker can fetch three public market-intelligence sources. Configure these o
 Do not add these values to GitHub, `.env.example`, client-side code or this chat. After adding the secrets, redeploy the Worker and check `/api/health` for configuration flags and `/api/intelligence` for per-provider status.
 
 The adapter caches CoinGecko data for 10 minutes, CoinMarketCap derivatives/liquidations for 15 minutes, and Crypto.com order books for 60 seconds within a warm Worker isolate. In-memory caches are best-effort and may reset when an isolate is recycled. CoinMarketCap free Basic plan has a monthly credit limit; avoid running multiple independent deployments against the same key without checking account usage.
+
+
+## Optional Binance USDⓈ-M read-only account connection
+
+Add these values only in the Railway service Variables panel (server-side secrets), never in GitHub or the browser:
+
+- `BINANCE_API_KEY`: a dedicated Binance API key with **Enable Reading** only.
+- `BINANCE_API_SECRET`: matching secret.
+- `BINANCE_ACCOUNT_ACCESS_TOKEN`: a separate long random token used to protect the app's private account endpoint.
+
+In Binance API Management, do not enable trading, withdrawals or transfers. Add an IP restriction only after confirming the service's actual static outbound IP; do not guess the egress IP. The app route is `GET /api/account/binance` and requires the `x-account-access-token` header. It returns read-only Futures USDT balance and open positions. The dashboard does not currently provide an account-token input, so do not paste the token into browser code or a public browser console. This endpoint is for a trusted server-side client until an authenticated dashboard session is implemented.
+
+If credentials are missing, the route is unavailable. No live order endpoint is included.
