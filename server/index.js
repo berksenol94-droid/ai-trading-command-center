@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { getMarketSnapshot } from "./market.js";
 import { requestMarketCommentary } from "./ai.js";
 import { loadMarketIntelligence } from "../worker/marketIntelligence.js";
+import { getBinanceReadOnlyAccount, hasValidAccountAccessToken, createAccountSession, isValidAccountSession, getAccountSessionCookie } from "./binanceAccount.js";
 
 const app = express();
 const port = Number(process.env.PORT) || 3000;
@@ -33,6 +34,7 @@ app.get("/api/health", (_req, res) => {
     status: "ok",
     mode: "ANALYSIS_ONLY",
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+    binanceReadOnlyAccountConfigured: Boolean(process.env.BINANCE_API_KEY && process.env.BINANCE_API_SECRET && process.env.BINANCE_ACCOUNT_ACCESS_TOKEN),
     marketProviders: {
       coingeckoConfigured: Boolean(process.env.COINGECKO_DEMO_API_KEY),
       coinmarketcapConfigured: Boolean(process.env.COINMARKETCAP_API_KEY),
@@ -40,6 +42,85 @@ app.get("/api/health", (_req, res) => {
     },
     timestamp: new Date().toISOString()
   });
+});
+
+const accountLoginAttempts = new Map();
+function isSameOriginAccountRequest(req) {
+  const origin = req.get("origin");
+  const host = req.get("host");
+  if (!origin || !host) return false;
+  try {
+    const parsed = new URL(origin);
+    if (parsed.host.toLowerCase() !== host.toLowerCase()) return false;
+    return process.env.NODE_ENV !== "production" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+function accountRateLimitExceeded(key, now) {
+  const recent = (accountLoginAttempts.get(key) || []).filter((time) => now - time < 60000);
+  if (recent.length >= 5) {
+    accountLoginAttempts.set(key, recent);
+    return true;
+  }
+  recent.push(now);
+  accountLoginAttempts.set(key, recent);
+  if (accountLoginAttempts.size > 10000) {
+    for (const [entryKey, timestamps] of accountLoginAttempts) {
+      if (!timestamps.some((time) => now - time < 60000)) accountLoginAttempts.delete(entryKey);
+    }
+  }
+  return false;
+}
+app.post("/api/account/session", (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (!isSameOriginAccountRequest(req)) {
+    return res.status(403).json({ error: "ORIGIN_NOT_ALLOWED", message: "Account session requests must come from this dashboard origin." });
+  }
+  const now = Date.now();
+  const key = req.ip || "unknown";
+  if (accountRateLimitExceeded(key, now)) {
+    return res.status(429).json({ error: "RATE_LIMITED", message: "Too many account login attempts. Try again in one minute." });
+  }
+  const expectedToken = process.env.BINANCE_ACCOUNT_ACCESS_TOKEN;
+  const providedToken = typeof req.body?.accessToken === "string" ? req.body.accessToken : "";
+  if (!expectedToken || !hasValidAccountAccessToken(providedToken, expectedToken)) {
+    return res.status(401).json({ error: "UNAUTHORIZED", message: "Account access is not authorized." });
+  }
+  const session = createAccountSession(expectedToken);
+  const cookieName = process.env.NODE_ENV === "production" ? "__Secure-binance_ro" : "binance_ro";
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  res.set("Set-Cookie", cookieName + "=" + encodeURIComponent(session.value) + "; HttpOnly; SameSite=Strict; Path=/api/account; Max-Age=" + session.maxAge + secure);
+  res.status(200).json({ authenticated: true, expiresIn: session.maxAge });
+});
+
+app.delete("/api/account/session", (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (!isSameOriginAccountRequest(req)) {
+    return res.status(403).json({ error: "ORIGIN_NOT_ALLOWED", message: "Account session requests must come from this dashboard origin." });
+  }
+  const cookieName = process.env.NODE_ENV === "production" ? "__Secure-binance_ro" : "binance_ro";
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  res.set("Set-Cookie", cookieName + "=; HttpOnly; SameSite=Strict; Path=/api/account; Max-Age=0" + secure);
+  res.status(200).json({ authenticated: false });
+});
+
+app.get("/api/account/binance", async (req, res) => {
+  const session = getAccountSessionCookie(req.headers.cookie, process.env.NODE_ENV === "production");
+  const expectedToken = process.env.BINANCE_ACCOUNT_ACCESS_TOKEN;
+  res.set("Cache-Control", "no-store");
+  if (!expectedToken || !isValidAccountSession(session, expectedToken)) {
+    return res.status(401).json({ error: "UNAUTHORIZED", message: "Sign in to view private account data." });
+  }
+  try {
+    const account = await getBinanceReadOnlyAccount(process.env);
+    res.json(account);
+  } catch (error) {
+    res.status(error.statusCode || 502).json({
+      error: "BINANCE_ACCOUNT_UNAVAILABLE",
+      message: error.message || "Unable to retrieve Binance account data."
+    });
+  }
 });
 
 app.get("/api/intelligence", async (_req, res) => {

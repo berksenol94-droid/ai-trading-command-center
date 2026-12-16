@@ -170,6 +170,10 @@ function decisionClass(decision) { return decision === "LONG" ? "signal-long" : 
 function App() {
   const [snapshot, setSnapshot] = useState(null);
   const [health, setHealth] = useState(null);
+  const [accountTokenInput, setAccountTokenInput] = useState("");
+  const [accountData, setAccountData] = useState(null);
+  const [accountError, setAccountError] = useState("");
+  const [accountLoading, setAccountLoading] = useState(false);
   const [intelligence, setIntelligence] = useState(null);
   const [intelligenceError, setIntelligenceError] = useState("");
   const [intelligenceLoading, setIntelligenceLoading] = useState(false);
@@ -260,6 +264,50 @@ function App() {
     try { const response = await fetch("/api/health"); if (response.ok) setHealth(await response.json()); }
     catch { setHealth(null); }
   }, []);
+  const loadPrivateAccount = useCallback(async () => {
+    setAccountLoading(true);
+    try {
+      const response = await fetch("/api/account/binance", { credentials: "same-origin", headers: { "Accept": "application/json" } });
+      const payload = await response.json();
+      if (!response.ok) { if (response.status !== 401) throw new Error(payload.message || "Binance hesabı okunamadı."); setAccountData(null); setAccountError(""); return; }
+      setAccountData(payload);
+      setAccountError("");
+    } catch (err) {
+      setAccountData(null);
+      setAccountError(err.message || "Binance hesap bağlantısı kurulamadı.");
+    } finally {
+      setAccountLoading(false);
+    }
+  }, []);
+  const connectPrivateAccount = useCallback(async () => {
+    if (!accountTokenInput) return;
+    setAccountLoading(true);
+    setAccountError("");
+    try {
+      const response = await fetch("/api/account/session", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "Accept": "application/json" },
+        body: JSON.stringify({ accessToken: accountTokenInput })
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.message || "Hesap oturumu açılamadı.");
+      setAccountTokenInput("");
+      await loadPrivateAccount();
+    } catch (err) {
+      setAccountError(err.message || "Hesap oturumu açılamadı.");
+      setAccountLoading(false);
+    }
+  }, [accountTokenInput, loadPrivateAccount]);
+  const disconnectPrivateAccount = useCallback(async () => {
+    try {
+      await fetch("/api/account/session", { method: "DELETE", credentials: "same-origin" });
+    } finally {
+      setAccountData(null);
+      setAccountError("");
+    }
+  }, []);
+  useEffect(() => { if (health?.binanceReadOnlyAccountConfigured) loadPrivateAccount(); }, [health, loadPrivateAccount]);
   const loadIntelligence = useCallback(async () => {
     setIntelligenceLoading(true);
     try {
@@ -467,7 +515,27 @@ function App() {
   return <main className="app-shell">
     <header className="topbar"><div className="brand"><div className="brand-mark">A</div><div><div className="brand-name">TRADING COMMAND CENTER</div><div className="brand-subtitle">AI destekli piyasa analizi</div></div></div><div className="top-status"><span className="status-pill"><i className="pulse-dot" /> PUBLIC MARKET DATA</span><span className="status-pill paper-pill">PAPER MODE · LIVE OFF</span></div></header>
     <section className="hero"><div><div className="eyebrow">MARKET OVERVIEW / USDⓈ-M FUTURES</div><h1>Piyasa Komuta Merkezi</h1><p>Kapanmış mumlardan oluşan public piyasa verisini izle, teknik görünümü incele ve Gemini’den bağımsız piyasa yorumu al.</p></div><div className="hero-actions"><div className="updated">Son veri alımı <strong>{updatedAt}</strong></div><button className="secondary-button" onClick={() => loadMarket(true)} disabled={refreshing}>{refreshing ? "Yenileniyor…" : "↻ Veriyi yenile"}</button></div></section>
-    <section className="safety-strip"><div className="safety-icon">✓</div><div><strong>Güvenli test modu</strong><span>Binance hesabına bağlanmaz. Emir, para transferi veya çekim yapmaz. Bütün analizler public piyasa verisiyle sınırlıdır. Otomatik paper işlemleri sanal bakiye üzerinde çalışır; gerçek emir göndermez.</span></div></section>
+    <section className="safety-strip"><div className="safety-icon">✓</div><div><strong>Güvenli test modu</strong><span>Piyasa analizi public verilerle çalışır. İsteğe bağlı hesap paneli yalnızca Binance Futures bakiyesi ve açık pozisyonları salt okunur görüntüler. Uygulama gerçek emir, para transferi veya çekim yapmaz; paper işlemleri yalnızca sanal bakiyede çalışır.</span></div></section>
+    <section className="panel account-panel">
+      <div className="section-heading"><div><div className="eyebrow">BINANCE USDⓈ-M / PRIVATE READ-ONLY</div><h2>Gerçek hesap görünümü</h2></div><span className="status-pill paper-pill">EMİR GÖNDERME KAPALI</span></div>
+      {!health?.binanceReadOnlyAccountConfigured ? <div className="notice">Binance hesap bağlantısı sunucu ortamında henüz yapılandırılmadı. API Key, Secret ve uygulama erişim anahtarı sunucunun gizli değişkenlerine eklenmeli.</div> : null}
+      {!accountData ? <div className="account-login">
+        <p>Bu oturum anahtarı yalnızca bu panelin 15 dakikalık güvenli oturumunu açar. Binance API Secret'ını buraya yazma.</p>
+        <div className="ai-controls"><input aria-label="Uygulama hesap erişim anahtarı" type="password" autoComplete="off" placeholder="Uygulama erişim anahtarı" value={accountTokenInput} onChange={(event) => setAccountTokenInput(event.target.value)} /><button className="primary-button" onClick={connectPrivateAccount} disabled={!accountTokenInput || accountLoading || !health?.binanceReadOnlyAccountConfigured}>{accountLoading ? "Bağlanıyor…" : "Hesabı görüntüle"}</button></div>
+      </div> : <div>
+        <div className="paper-metrics">
+          <Metric label="USDT CÜZDAN BAKİYESİ" value={currency(accountData.account.walletBalance, 2) + " USDT"} />
+          <Metric label="KULLANILABİLİR BAKİYE" value={currency(accountData.account.availableBalance, 2) + " USDT"} />
+          <Metric label="CROSS WALLET" value={currency(accountData.account.crossWalletBalance, 2) + " USDT"} />
+          <Metric label="GERÇEKLEŞMEMİŞ PNL" value={currency(accountData.account.unrealizedProfit, 2) + " USDT"} />
+        </div>
+        <div className="paper-subheading"><strong>Açık Futures pozisyonları</strong><span>{accountData.account.positions.length} pozisyon</span></div>
+        {accountData.account.positions.length ? <div className="paper-table-wrap"><table className="paper-table"><thead><tr><th>Sembol</th><th>Yön</th><th>Miktar</th><th>Giriş</th><th>Mark</th><th>Likidasyon</th><th>Kaldıraç</th><th>UPNL</th></tr></thead><tbody>{accountData.account.positions.map((position) => <tr key={position.symbol}><td>{position.symbol}</td><td>{position.side}</td><td>{currency(position.quantity, 5)}</td><td>{currency(position.entryPrice, 4)}</td><td>{currency(position.markPrice, 4)}</td><td>{currency(position.liquidationPrice, 4)}</td><td>{position.leverage}x</td><td>{currency(position.unrealizedPnl, 3)}</td></tr>)}</tbody></table></div> : <div className="empty-state">Açık Futures pozisyonu bulunmuyor.</div>}
+        <div className="account-actions"><span>Son güncelleme: {new Date(accountData.fetchedAt).toLocaleString("tr-TR")}</span><button className="secondary-button" onClick={loadPrivateAccount} disabled={accountLoading}>Yenile</button><button className="secondary-button" onClick={disconnectPrivateAccount}>Oturumu kapat</button></div>
+      </div>}
+      {accountError && <div className="alert error-alert">{accountError}</div>}
+      <div className="paper-safety-note">Bu bölüm yalnızca gerçek hesap verisini okur. API anahtarında yalnızca Enable Reading izni açık olmalı; Futures Trading, transfer ve çekim izinleri kapalı kalmalı. Bu panel gerçek emir gönderemez.</div>
+    </section>
     {error && <div className="alert error-alert"><strong>Veri bağlantısı kurulamadı:</strong> {error}</div>}
     <section className="section-block"><div className="section-heading"><div><div className="eyebrow">WATCHLIST</div><h2>Takip edilen piyasalar</h2></div><span className="muted">{snapshot?.source || "Binance public API"}</span></div><div className="market-grid">{SYMBOLS.map((symbol) => {
       const item = snapshot?.symbols?.find((entry) => entry.symbol === symbol); const active = selectedSymbol === symbol;

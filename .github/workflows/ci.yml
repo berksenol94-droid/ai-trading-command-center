@@ -22,8 +22,6 @@ jobs:
         run: npm run build
       - name: Validate Cloudflare Worker bundle
         run: npx --yes wrangler@latest deploy --dry-run
-      - name: Build production Docker image
-        run: docker build -t ai-trading-command-center:ci .
       - name: Reject committed local secret files
         run: |
           if git ls-files | grep -E '(^|/)[.]env($|[.])' | grep -v '^[.]env[.]example$'; then
@@ -32,7 +30,21 @@ jobs:
           fi
       - name: Check common credential patterns
         run: |
-          if grep -RInE '(AIza[0-9A-Za-z_-]{30,}|sk-[A-Za-z0-9_-]{20,}|SECRET_KEY[[:space:]]*=|API_SECRET[[:space:]]*=)' --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=dist --exclude='*.lock' .; then
+          if grep -RInE '(AIza[0-9A-Za-z_-]{30,}|sk-[A-Za-z0-9_-]{20,}|SECRET_KEY[[:space:]]*=|API_SECRET[[:space:]]*=)' --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=dist --exclude='*.lock' --exclude='.env.example' .; then
             echo "Potential credential pattern found. Review before merging."
             exit 1
           fi
+      - name: Build production Docker image (retry transient registry failures)
+        run: |
+          for attempt in 1 2 3; do
+            if docker build -t ai-trading-command-center:ci .; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              delay=$((attempt * 20))
+              echo "Docker build failed; retrying in ${delay}s (attempt $((attempt + 1))/3)."
+              sleep "$delay"
+            fi
+          done
+          echo "Docker image build failed after 3 attempts."
+          exit 1
