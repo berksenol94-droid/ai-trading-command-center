@@ -15,6 +15,23 @@ export function hasValidAccountAccessToken(provided, expected) {
   return safeEqual(provided, expected);
 }
 
+export function createAccountSession(secret, now = Date.now()) {
+  const expiresAt = Math.floor(now / 1000) + SESSION_TTL_SECONDS;
+  const payload = String(expiresAt);
+  const signature = createHmac("sha256", secret).update(payload).digest("hex");
+  return { value: payload + "." + signature, maxAge: SESSION_TTL_SECONDS };
+}
+
+export function isValidAccountSession(cookieValue, secret, now = Date.now()) {
+  if (typeof cookieValue !== "string" || !secret) return false;
+  const [expiresAt, signature, extra] = cookieValue.split(".");
+  if (!expiresAt || !signature || extra !== undefined || !/^\\d+$/.test(expiresAt)) return false;
+  const expiry = Number(expiresAt);
+  if (!Number.isSafeInteger(expiry) || expiry <= Math.floor(now / 1000)) return false;
+  const expected = createHmac("sha256", secret).update(expiresAt).digest("hex");
+  return safeEqual(signature, expected);
+}
+
 export function signQuery(params, secret) {
   const query = new URLSearchParams(params).toString();
   const signature = createHmac("sha256", secret).update(query).digest("hex");
