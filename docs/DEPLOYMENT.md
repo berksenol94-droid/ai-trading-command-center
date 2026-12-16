@@ -22,13 +22,13 @@ Railway is the first deployment target. The repository includes a production Doc
 ## Secret handling
 
 - Never commit a real \`.env\` file.
-- Never add a Binance API key to this app's current release.
+- Binance API credentials are optional and must be added only as server-side hosting secrets.
 - Gemini credentials belong only in the hosting service's secret/environment-variable manager.
 - Do not paste credentials into chat, GitHub issues, logs, or browser JavaScript.
 
 ## Runtime expectations
 
-The server binds to Railway's injected \`PORT\` and serves the built dashboard. Market-data requests use Binance public REST endpoints. This initial release does not contain a background trading bot, persistent paper-trade ledger, Binance private-account integration, or real order execution.
+The server binds to Railway's injected \`PORT\` and serves the built dashboard. Market-data requests use Binance public REST endpoints. This release does not contain a background trading bot, persistent paper-trade ledger or real order execution. The optional private-account adapter is read-only and must be configured separately.
 
 ## Billing
 
