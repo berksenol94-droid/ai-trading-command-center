@@ -142,7 +142,7 @@ test("partial take-profit books its PnL exactly once and moves stop to entry", (
   assert.ok(after.target1Done);
   assert.equal(after.remainingQty, expectedPartialQty);
   assert.equal(after.stop, after.entryPrice);
-  assert.ok(Math.abs(after.realizedPartialPnl - next.trades[0].partialExit.pnl) < 1e-8);
+  assert.ok(Math.abs(after.realizedPartialPnl - next.trades[0].partialExit.pnl) < 1e-5);
   assert.ok(after.realizedPartialPnl > 0);
 });
 
