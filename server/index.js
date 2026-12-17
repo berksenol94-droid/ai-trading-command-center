@@ -260,6 +260,35 @@ app.get("/api/paper/futures/candles", async (req, res) => {
   }
 });
 
+app.get("/api/paper/futures/mark-candles", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (!isPaperSessionValid(req)) return res.status(401).json({ error: "UNAUTHORIZED" });
+  const symbol = String(req.query.symbol || "").toUpperCase();
+  const fromTime = Number(req.query.from);
+  const toTime = Number(req.query.to);
+  const requestedLimit = req.query.limit === undefined ? 5000 : Number(req.query.limit);
+  if (!["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"].includes(symbol) ||
+      !Number.isSafeInteger(fromTime) || !Number.isSafeInteger(toTime) ||
+      !Number.isSafeInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 5000 ||
+      fromTime < 0 || toTime <= fromTime) {
+    return res.status(400).json({ error: "INVALID_FUTURES_MARK_CANDLE_QUERY" });
+  }
+  try {
+    const store = await getConfiguredPaperStore();
+    if (!store) return res.status(503).json({ error: "PAPER_STORAGE_NOT_CONFIGURED" });
+    const candles = await store.getFuturesMarkCandles({ symbol, fromTime, toTime, limit: requestedLimit });
+    return res.json({
+      symbol, timeframe: "5m", source: "BINANCE_USDM_MARK_PRICE",
+      count: candles.length, candles
+    });
+  } catch (error) {
+    return res.status(503).json({
+      error: "PAPER_STORAGE_UNAVAILABLE",
+      message: error.message || "Futures mark-price candle history unavailable."
+    });
+  }
+});
+
 app.get("/api/paper/futures/funding", async (req, res) => {
   res.set("Cache-Control", "no-store");
   if (!isPaperSessionValid(req)) return res.status(401).json({ error: "UNAUTHORIZED" });
