@@ -377,7 +377,7 @@ app.post("/api/ai/analyze", async (req, res) => {
     return res.status(400).json({ error: "UNSUPPORTED_SYMBOL" });
   }
   try {
-    const snapshot = await getMarketSnapshot();
+    const snapshot = await getFuturesMarketSnapshot({ force: true });
     const market = snapshot.symbols.find((item) => item.symbol === symbol);
     try {
       const intelligence = await loadMarketIntelligence(process.env);
