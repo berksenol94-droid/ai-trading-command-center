@@ -31,7 +31,26 @@ export async function backfillFuturesMarketHistory({
   const toTime = capturedAt - 1;
   const result = { market: "BINANCE_USDM_FUTURES", fromTime, toTime, days, symbols: {} };
 
+  const expectedCandlesForRange = Math.floor((capturedAt - fromTime) / FUTURES_CANDLE_MS);
+  const minimumCandlesForRange = Math.ceil(expectedCandlesForRange * 0.995);
+  const minimumFundingRecords = Math.ceil(days * 3 * 0.995);
+
   for (const symbol of symbols) {
+    if (typeof store.getFuturesHistoryCoverage === "function") {
+      const coverage = await store.getFuturesHistoryCoverage({ symbol, fromTime, toTime });
+      if (coverage.contractCandles >= minimumCandlesForRange &&
+          coverage.markPriceCandles >= minimumCandlesForRange &&
+          coverage.fundingRecords >= minimumFundingRecords) {
+        result.symbols[symbol] = {
+          contractCandles: coverage.contractCandles,
+          markPriceCandles: coverage.markPriceCandles,
+          fundingRecords: coverage.fundingRecords,
+          pages: 0,
+          skipped: true
+        };
+        continue;
+      }
+    }
     let cursor = fromTime;
     let candleCount = 0;
     let markCandleCount = 0;
@@ -71,8 +90,8 @@ export async function backfillFuturesMarketHistory({
       throw new Error("Futures history backfill reached page limit for " + symbol + ".");
     }
 
-    const expectedCandles = Math.floor((capturedAt - fromTime) / FUTURES_CANDLE_MS);
-    const minimumCandles = Math.ceil(expectedCandles * 0.995);
+    const expectedCandles = expectedCandlesForRange;
+    const minimumCandles = minimumCandlesForRange;
     if (candleCount < minimumCandles || markCandleCount < minimumCandles) {
       throw new Error("Futures history backfill coverage below 99.5% for " + symbol +
         " (contract=" + candleCount + "/" + expectedCandles +
