@@ -49,7 +49,7 @@ test("strict Futures wrapper runs a virtual LONG and applies funding and mark-pr
     candlesBySymbol: { BTCUSDT: rows },
     markPriceCandlesBySymbol: { BTCUSDT: marks },
     derivativesBySymbol: { BTCUSDT: { funding } },
-    startTime: rows[1].closeTime,
+    startTime: rows[1].openTime,
     endTime: rows[3].closeTime,
     evaluator: (market) => ({
       symbol: market.symbol,
