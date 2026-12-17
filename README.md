@@ -97,6 +97,6 @@ Optional infrastructure checks:
 - PostgreSQL persistence is optional and disabled unless both `DATABASE_URL` and `PAPER_STORE_ACCESS_TOKEN` are configured on the server.
 - The paper API is protected by a same-origin login exchange and an eight-hour HttpOnly, SameSite=Strict cookie. The access token is never stored in browser localStorage.
 - `POST /api/paper/session` establishes the session; `GET /api/paper/state` reads the single-user paper ledger; `PUT /api/paper/state` saves a PAPER_ONLY snapshot and idempotently appends event records.
-- The server creates the `paper_state`, `paper_events` and `market_candles` tables on first successful store access. The market candle table is reserved for the always-on collector; no 24/7 collector is claimed until its scheduled worker is deployed and monitored.
+- The server creates the `paper_state`, `paper_events` and `market_candles` tables on first successful store access. An optional in-process collector can be enabled with `MARKET_CANDLE_COLLECTOR_ENABLED=true` and `DATABASE_URL`; it stores only closed Binance Spot 5m candles for BTC/ETH/SOL/WIF, deduplicates rows, and runs only while the Node service is alive. It does not trade and is not a guaranteed 24/7 scheduler.
 - Without PostgreSQL and the server access token configured, the existing browser-local paper ledger remains in use.
 - Never put `DATABASE_URL` or `PAPER_STORE_ACCESS_TOKEN` in Git, frontend variables, or chat.
