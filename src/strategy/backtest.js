@@ -565,7 +565,7 @@ export function runBacktest({
     strategyVersion: "0.1.0",
     period: { start: sharedTimes[0], end: finalTime, candlesPerSymbol: sharedTimes.length },
     settings: {
-      marketType: spotMode ? "SPOT" : "DERIVATIVES_RESEARCH",
+      marketType: spotMode ? "SPOT" : futuresMode ? "FUTURES" : "DERIVATIVES_RESEARCH",
       startingBalance: settings.startingBalance,
       riskPerTrade: settings.riskPerTrade,
       dailyLossLimit: settings.dailyLossLimit,
