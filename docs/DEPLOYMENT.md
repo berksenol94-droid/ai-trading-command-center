@@ -28,13 +28,7 @@ Railway is the first deployment target. The repository includes a production Doc
 
 ## Runtime expectations
 
-The server binds to Railway's injected `PORT` and serves the built dashboard. Public market-data requests use Binance USDⓈ-M Futures REST endpoints; no exchange API key is needed for candles, mark-price OHLC or funding history.
-
-The optional Futures market collector is disabled by default. To enable it, configure `DATABASE_URL` and set `FUTURES_MARKET_COLLECTOR_ENABLED=true` in the Railway service variables. It stores closed 5m contract candles, separate mark-price candles, funding settlements and mark-price snapshots for BTCUSDT, ETHUSDT, SOLUSDT and WIFUSDT in dedicated PostgreSQL tables. Historical data is exposed only through authenticated, bounded paper API routes: `/api/paper/futures/candles`, `/api/paper/futures/mark-candles`, `/api/paper/futures/funding` and `/api/paper/futures/mark-prices`.
-
-The client adapter `loadStoredFuturesMarketData` paginates contract candles, mark-price candles and funding history. `runFuturesPaperBacktest` requires all three separate datasets; `runStoredFuturesWalkForward` applies a 99.5% minimum contract/mark coverage gate and rejects folds without funding data. The simulator is PAPER_ONLY: it does not submit exchange orders, transfers or withdrawals.
-
-The collector is in-process and runs only while the Node service is alive; it is not a guaranteed 24/7 scheduler. Check the hosting plan, uptime and PostgreSQL costs before relying on continuous collection. The health endpoint reports whether the collector flag and database are configured.
+The server binds to Railway's injected `PORT` and serves the built dashboard. Market-data requests use Binance public REST endpoints. The optional Spot candle collector is disabled by default; enable `MARKET_CANDLE_COLLECTOR_ENABLED=true` only after configuring `DATABASE_URL`. It stores closed Binance Spot 5m candles for BTCUSDT, ETHUSDT, SOLUSDT and WIFUSDT in PostgreSQL, deduplicated by symbol/timeframe/open time. Historical candles are available only through the authenticated `GET /api/paper/candles` endpoint with a bounded symbol/time range; the client-side `loadStoredSpotCandles` adapter prepares the returned symbol map for the existing historical backtest engine. The health endpoint reports whether the collector flag and database are configured. It does not create paper positions or exchange orders. This is an in-process collector: it runs only while the Node service is alive and is not a substitute for a separately monitored scheduler. Check the hosting plan and uptime before relying on continuous collection.
 
 ## Billing
 
