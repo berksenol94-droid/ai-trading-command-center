@@ -28,7 +28,7 @@ Railway is the first deployment target. The repository includes a production Doc
 
 ## Runtime expectations
 
-The server binds to Railway's injected `PORT` and serves the built dashboard. Market-data requests use Binance public REST endpoints. This release does not contain a background trading bot, persistent paper-trade ledger or real order execution. The optional private-account adapter is read-only and must be configured separately.
+The server binds to Railway's injected `PORT` and serves the built dashboard. Market-data requests use Binance public REST endpoints. The optional Spot candle collector is disabled by default; enable `MARKET_CANDLE_COLLECTOR_ENABLED=true` only after configuring `DATABASE_URL`. It stores closed Binance Spot 5m candles for BTCUSDT, ETHUSDT, SOLUSDT and WIFUSDT in PostgreSQL, deduplicated by symbol/timeframe/open time. It does not create paper positions or exchange orders. This is an in-process collector: it runs only while the Node service is alive and is not a substitute for a separately monitored scheduler. Check the hosting plan and uptime before relying on continuous collection.
 
 ## Billing
 
