@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { runBacktest, DAY_MS } from "../src/strategy/backtest.js";
 import { buildWalkForwardWindows, summarizeWalkForwardFolds } from "../src/strategy/walkForward.js";
+import { computeBuyAndHoldBenchmark } from "../src/strategy/benchmarks.js";
 
 const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
 const FIVE_MINUTES = 5 * 60 * 1000;
@@ -85,6 +86,7 @@ async function main() {
       start: new Date(window.testStart).toISOString(),
       end: new Date(window.testEnd).toISOString(),
       metrics: result.metrics,
+      benchmark: computeBuyAndHoldBenchmark({ candlesBySymbol, startTime: window.testStart, endTime: window.testEnd, startingBalance: 100 }),
       period: result.period,
       trades: result.trades
     };
