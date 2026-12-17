@@ -41,6 +41,9 @@ test("rejects incomplete, duplicate, and non-Spot history payloads", async () =>
   await assert.rejects(() => loadStoredSpotCandles({
     ...args, fetchImpl: fetchPayload({ ...envelope, source: "OTHER", candles: [base] })
   }), /failed validation/);
+  await assert.rejects(() => loadStoredSpotCandles({
+    ...args, fetchImpl: fetchPayload({ ...envelope, candles: [base] })
+  }), /failed validation/);
 });
 
 test("rejects invalid request parameters and surfaces unauthorized API responses", async () => {
