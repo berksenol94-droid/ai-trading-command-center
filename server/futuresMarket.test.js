@@ -70,3 +70,15 @@ test("public futures fetcher restricts paths and falls back across public hosts"
   assert.deepEqual(calls, FUTURES_MARKET_HOSTS.slice(0, 2));
   await assert.rejects(() => fetchPublicFuturesJson("/api/v3/klines"), /Invalid/);
 });
+
+test("parses closed historical mark-price candles separately from contract candles", async () => {
+  const { parseClosedFuturesMarkCandles } = await import("./futuresMarket.js");
+  const rows = [
+    [NOW - 300000, "100", "102", "99", "101", "0", NOW - 1],
+    [NOW, "100", "102", "99", "101", "0", NOW + 299999]
+  ];
+  const marks = parseClosedFuturesMarkCandles(rows, "BTCUSDT", NOW);
+  assert.equal(marks.length, 1);
+  assert.equal(marks[0].source, "BINANCE_USDM_MARK_PRICE");
+  assert.equal(marks[0].close, 101);
+});
