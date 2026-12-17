@@ -3,6 +3,7 @@ import { calculateIndicators } from "../server/indicators.js";
 import { evaluateMarket } from "./strategy/scanner.js";
 import { analyzeDailyStructure } from "./strategy/dailyStructure.js";
 import { createPaperState, getPaperMetrics, processPaperSnapshot, closePaperPosition } from "./strategy/paperTrading.js";
+import { parseSpotSymbolFilters } from "./strategy/spotFilters.js";
 import { runBacktest as runHistoricalBacktest, DAY_MS } from "./strategy/backtest.js";
 
 const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"];
@@ -24,6 +25,16 @@ const currency = (value, digits = 2) =>
   value == null || !Number.isFinite(value) ? "—"
     : new Intl.NumberFormat("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
 const dateLabel = (value) => new Date(value).toLocaleString("tr-TR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+
+async function fetchBinanceSpotFilters() {
+  const url = new URL("https://api.binance.com/api/v3/exchangeInfo");
+  url.searchParams.set("symbols", JSON.stringify(SYMBOLS));
+  const response = await fetch(url);
+  if (!response.ok) throw new Error("Binance Spot exchangeInfo HTTP " + response.status);
+  const payload = await response.json();
+  if (!Array.isArray(payload.symbols)) throw new Error("Binance Spot exchangeInfo formatı geçersiz.");
+  return Object.fromEntries(payload.symbols.map((item) => [item.symbol, parseSpotSymbolFilters(item)]));
+}
 
 async function fetchBinanceDepthSnapshot(symbol) {
   const url = new URL("https://api.binance.com/api/v3/depth");
@@ -151,6 +162,7 @@ function App() {
     setRefreshing(true);
     try {
       const timeframes = ["5m", "15m", "1h", "4h", "1d"];
+      const exchangeFiltersBySymbol = await fetchBinanceSpotFilters().catch(() => ({}));
       const symbols = await Promise.all(SYMBOLS.map(async (symbol) => {
         const [frames, binanceBook] = await Promise.all([
           Promise.all(timeframes.map(async (interval) => {
@@ -182,6 +194,7 @@ function App() {
           indicators: framesByTime["15m"].indicators,
           candles: framesByTime["5m"].candles,
           binanceBook,
+          exchangeFilters: exchangeFiltersBySymbol[symbol] || null,
           dailyAnalysis: analyzeDailyStructure(framesByTime["1d"].candles),
           dailyCandles: framesByTime["1d"].candles,
           timeframes: Object.fromEntries(timeframes.filter((tf) => tf !== "1d").map((tf) => [tf, framesByTime[tf].indicators]))
