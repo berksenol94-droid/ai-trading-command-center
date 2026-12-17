@@ -15,7 +15,7 @@
 2. Invalid, incomplete or open candles are rejected.
 3. Indicators are calculated from closed candles only.
 4. Scanner produces LONG or WAIT by default; bearish conditions are WAIT in the spot strategy.
-5. Paper engine independently validates LONG-only, fresh data, stop/target geometry, risk budget, daily loss limit and available quote cash.
+5. Paper engine independently validates LONG-only, fresh data, stop/target geometry, risk budget, daily loss limit, available quote cash and Binance Spot exchange quantity/notional filters.
 6. The paper engine reserves quote cash plus entry fee; exit proceeds are returned net of fees.
 7. UI displays market structure, signal evidence, paper ledger and risk metrics.
 8. Optional AI commentary may explain public market evidence but cannot authorize a trade or override local checks.
