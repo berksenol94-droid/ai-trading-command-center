@@ -19,7 +19,7 @@ The simulator requires fresh bid/ask data and valid exchange quantity/notional f
 
 ## Historical Futures backtest
 
-`src/strategy/futuresBacktest.js` is a separate deterministic USDⓈ-M Futures historical paper engine. It accepts caller-supplied OHLC candles, timestamped signals and funding rows; it does not fetch data or submit orders.
+`src/strategy/futuresBacktest.js` is a separate deterministic USDⓈ-M Futures historical paper engine. It accepts OHLC candles, timestamped signals, funding rows and optional mark-price candles; it does not submit orders. `src/strategy/futuresHistoricalData.js` retrieves public contract candles, mark-price candles and funding settlements with pagination, deduplication and coverage checks, and rebuilds scanner signals from completed historical candles.
 
 - Signals are timestamped at a completed candle close; entry is no earlier than the next candle open, and that entry candle's OHLC is evaluated for exits.
 - Supports isolated-margin LONG and SHORT, with leverage clamped to 5x.
@@ -27,8 +27,11 @@ The simulator requires fresh bid/ask data and valid exchange quantity/notional f
 - Models entry/exit fees, adverse slippage, spread proxy and funding settlements.
 - Intrabar ambiguity is handled conservatively: liquidation first, then stop, then target.
 - Includes return, drawdown, win rate, profit factor, expectancy, fees, funding and separate LONG/SHORT statistics.
-- Remaining positions are marked out at the final available close.
-- The engine is a library with deterministic tests; a historical data acquisition workflow, dashboard controls, and Futures walk-forward runner are not yet integrated.
+- Liquidation checks use mark-price candle OHLC when supplied and fail closed if supplied mark history does not cover contract candles.
+- Each symbol's signals are aligned to that symbol's own preceding closed candle, even if another symbol has missing timestamps.
+- Remaining positions are marked out at the final available close; the final equity-curve point reconciles to realized ending balance.
+- Run a prepared public-data simulation with `npm run backtest:futures -- --days=30` (optional `--symbols=BTCUSDT,ETHUSDT`, `--min-coverage=99.5`). The command prints a JSON report and does not write files or place orders.
+- Dashboard controls and chronological Futures walk-forward folds are not yet integrated.
 
 Input contract:
 - `candlesBySymbol`: symbol-to-array map with `openTime`, `closeTime`, `open`, `high`, `low`, `close`.
@@ -38,12 +41,11 @@ Input contract:
 ## Validation status and remaining gates
 
 1. Run the full test suite and production build on every change.
-2. Add historical USDⓈ-M candle/funding acquisition with pagination, coverage checks, deduplication and timestamp validation.
-3. Add a reproducible strategy-to-signal adapter that calculates indicators only from data available at each decision timestamp.
-4. Add contract-specific maintenance-margin brackets, mark-price liquidation series, tick/step/min-notional filters and realistic gap fills.
-5. Add Futures walk-forward folds and unseen out-of-sample reports, separately for LONG and SHORT.
-6. Validate restart persistence, accounting invariants, stale-data fail-closed behavior and duplicate-event idempotency.
-7. Keep live execution absent unless a separate explicit product and safety decision is made.
+2. Complete exchange contract metadata validation and test historical data coverage against real Binance public responses.
+3. Add contract-specific maintenance-margin brackets, tick/step/min-notional filters and further realistic gap/fill behavior.
+4. Add Futures walk-forward folds and unseen out-of-sample reports, separately for LONG and SHORT.
+5. Validate restart persistence, accounting invariants, stale-data fail-closed behavior and duplicate-event idempotency.
+6. Keep live execution absent unless a separate explicit product and safety decision is made.
 
 ## Local validation
 
