@@ -172,7 +172,6 @@ function App() {
   const [backtestError, setBacktestError] = useState("");
   const [backtestResult, setBacktestResult] = useState(null);
   const [derivativesBacktestResult, setDerivativesBacktestResult] = useState(null);
-  const [leverageComparisonResults, setLeverageComparisonResults] = useState(null);
   const [storageReady] = useState(() => {
     try { const key = "__paper_storage_test__"; localStorage.setItem(key, "1"); localStorage.removeItem(key); return true; }
     catch { return false; }
@@ -423,7 +422,7 @@ function App() {
   const togglePaper = () => setPaperState((previous) => ({ ...previous, enabled: !previous.enabled }));
   const resetPaper = () => { if (window.confirm("Sanal bakiye, açık pozisyonlar ve işlem geçmişi sıfırlansın mı?")) setPaperState(createPaperState()); };
   const executeHistoricalBacktest = async () => {
-    setBacktestLoading(true); setBacktestError(""); setBacktestResult(null); setDerivativesBacktestResult(null); setLeverageComparisonResults(null);
+    setBacktestLoading(true); setBacktestError(""); setBacktestResult(null); setDerivativesBacktestResult(null);
     try {
       const now = Date.now();
       const intervalMs = 5 * 60 * 1000;
@@ -595,25 +594,6 @@ function App() {
       <div className="paper-toolbar"><div><strong>Test aralığı: Son 30 gün Spot verisi</strong><small>15 günlük indikatör ısınması + 30 günlük test. Gerçek emir gönderilmez.</small></div><div className="paper-actions"><button className="primary-button" onClick={executeHistoricalBacktest} disabled={backtestLoading}>{backtestLoading ? "Geçmiş veriler alınıyor ve test ediliyor…" : "30 günlük Spot backtest çalıştır"}</button></div></div>
       {backtestError && <div className="alert error-alert">{backtestError}</div>}
       {backtestLoading && <div className="notice">BTC, ETH ve SOL için Binance Spot 5 dakikalık mumlar indiriliyor; veri kalitesi kontrol ediliyor ve LONG-only test çalıştırılıyor. Sekmeyi kapatmayın.</div>}
-      {leverageComparisonResults && <section className="model-comparison-section">
-        <div className="paper-subheading"><strong>Pozisyon başına gerçek kaldıraç testi</strong><span>100 USDT başlangıç · Her pozisyon hedef kaldıraçla boyutlandırılır; risk sabit değildir</span></div>
-        <div className="table-wrap"><table className="data-table">
-          <thead><tr><th>Hedef kaldıraç</th><th>Ort. kullanılan</th><th>En yüksek</th><th>Ort. stop riski</th><th>Son bakiye</th><th>Net PnL</th><th>İşlem</th><th>Kazanma</th><th>Profit factor</th><th>Maks. düşüş</th></tr></thead>
-          <tbody>{leverageComparisonResults.map((item) => <tr key={item.leverage}>
-            <td><strong>{item.leverage}x</strong></td>
-            <td>{currency(item.averageLeverage, 2)}x</td>
-            <td>{currency(item.peakLeverage, 2)}x</td>
-            <td>{currency(item.averageStopRiskPct, 2)}%</td>
-            <td>{currency(item.metrics.endingBalance, 2)} USDT</td>
-            <td>{(item.metrics.netPnl >= 0 ? "+" : "") + currency(item.metrics.netPnl, 2)} USDT</td>
-            <td>{item.metrics.totalTrades}</td>
-            <td>{currency(item.metrics.winRatePct, 1)}%</td>
-            <td>{currency(item.metrics.profitFactor, 2)}</td>
-            <td>{currency(item.metrics.maxDrawdownPct, 2)}%</td>
-          </tr>)}</tbody>
-        </table></div>
-        <small>Aynı sinyal akışı ve mumlarla her pozisyonun nominal büyüklüğü özkaynak × hedef kaldıraç olarak hesaplanır. Stop riski kaldıraçla artar; %0,5 sabit risk kuralı bu tabloda uygulanmaz. Bakım marjı, fonlama ve borsa likidasyon motoru bu simülasyonda modellenmez; bu nedenle yüksek kaldıraç sonuçları likidasyon güvenliği olarak yorumlanamaz.</small>
-      </section>}
       {backtestResult && <>
         <div className="analysis-meta">{backtestResult.dataSource} · {dateLabel(backtestResult.period.start)} – {dateLabel(backtestResult.period.end)} · Her varlıkta {backtestResult.period.candlesPerSymbol.toLocaleString("tr-TR")} ortak mum</div>
         <div className="analysis-meta">Spot varsayımları: {backtestResult.assumptions?.market} · Kaldıraç {backtestResult.assumptions?.leverage}x · SHORT {backtestResult.assumptions?.allowShort ? "açık" : "kapalı"} · Mum kapsaması: {Object.entries(backtestResult.dataQuality || {}).map(([symbol, item]) => symbol.replace("USDT", "") + " " + item.coveragePct + "% (eksik " + item.missingBars + ")").join(" | ")}</div>
