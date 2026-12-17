@@ -271,9 +271,9 @@ test("spread and slippage are separate execution costs and both reduce LONG net 
     endTime: candles[3].closeTime,
     evaluator: longEvaluator
   };
-  const baseline = runBacktest({ ...common, settings: { spreadRate: 0, slippageRate: 0 } });
-  const spreadOnly = runBacktest({ ...common, settings: { spreadRate: 0.002, slippageRate: 0 } });
-  const slippageOnly = runBacktest({ ...common, settings: { spreadRate: 0, slippageRate: 0.002 } });
+  const baseline = runBacktest({ ...common, settings: { minNetRewardRisk: 0, spreadRate: 0, slippageRate: 0 } });
+  const spreadOnly = runBacktest({ ...common, settings: { minNetRewardRisk: 0, spreadRate: 0.002, slippageRate: 0 } });
+  const slippageOnly = runBacktest({ ...common, settings: { minNetRewardRisk: 0, spreadRate: 0, slippageRate: 0.002 } });
   assert.equal(baseline.trades.length, 1);
   assert.equal(spreadOnly.trades.length, 1);
   assert.equal(slippageOnly.trades.length, 1);
