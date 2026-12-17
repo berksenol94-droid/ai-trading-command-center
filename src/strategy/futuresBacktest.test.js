@@ -36,7 +36,7 @@ test("strict Futures wrapper runs a virtual LONG and applies funding and mark-pr
   const marks = rows.map((item, index) => ({
     ...item,
     source: "BINANCE_USDM_MARK_PRICE",
-    low: index === 2 ? 60 : item.low
+    low: index === 2 ? 40 : item.low
   }));
   const funding = [{
     symbol: "BTCUSDT",
