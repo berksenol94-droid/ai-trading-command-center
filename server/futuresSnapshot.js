@@ -55,7 +55,7 @@ export async function buildFuturesMarketSnapshot({ fetchImpl = fetch, now = Date
       })),
       fetchPublicFuturesJson("/fapi/v1/premiumIndex", { symbol }, fetchImpl),
       fetchPublicFuturesJson("/fapi/v1/markPriceKlines", { symbol, interval: "5m", limit: 60 }, fetchImpl),
-      fetchPublicFuturesJson("/fapi/v1/fundingRate", { symbol, limit: 100 }, fetchImpl)
+      fetchPublicFuturesJson("/fapi/v1/fundingRate", { symbol, limit: 1000 }, fetchImpl)
     ]);
     const frames = Object.fromEntries(frameResults);
     const mark = parseFuturesMarkPrice(markPayload, symbol, capturedAt);
