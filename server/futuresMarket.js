@@ -129,3 +129,34 @@ export function parseClosedFuturesMarkCandles(rows, symbol, now = Date.now()) {
     candle.low <= Math.min(candle.open, candle.close, candle.high)
   );
 }
+
+
+/**
+ * Parse public USD-M exchangeInfo filters for paper-market quantity validation.
+ * MARKET_LOT_SIZE is preferred because the simulator models market execution.
+ */
+export function parseFuturesExchangeFilters(payload, expectedSymbol) {
+  const row = payload?.symbols?.find((item) => item?.symbol === expectedSymbol &&
+    item?.contractType === "PERPETUAL" && item?.status === "TRADING");
+  if (!FUTURES_SYMBOLS.includes(expectedSymbol) || !row || !Array.isArray(row.filters)) {
+    throw new Error("Missing active Binance USD-M contract filters for " + expectedSymbol + ".");
+  }
+  const byType = Object.fromEntries(row.filters.map((item) => [item.filterType, item]));
+  const quantity = byType.MARKET_LOT_SIZE?.stepSize && Number(byType.MARKET_LOT_SIZE.stepSize) > 0
+    ? byType.MARKET_LOT_SIZE : byType.LOT_SIZE;
+  const minNotional = Number(byType.MIN_NOTIONAL?.notional ?? byType.NOTIONAL?.minNotional);
+  const priceTick = Number(byType.PRICE_FILTER?.tickSize);
+  const result = {
+    minQty: Number(quantity?.minQty),
+    maxQty: Number(quantity?.maxQty),
+    stepSize: Number(quantity?.stepSize),
+    minNotional,
+    tickSize: priceTick
+  };
+  if (!Object.values(result).every(Number.isFinite) ||
+      result.minQty <= 0 || result.maxQty < result.minQty ||
+      result.stepSize <= 0 || result.minNotional <= 0 || result.tickSize <= 0) {
+    throw new Error("Invalid Binance USD-M exchange filters for " + expectedSymbol + ".");
+  }
+  return result;
+}
