@@ -36,7 +36,7 @@ const intervalMs = FUTURES_INTERVAL_MS[interval];
 const endTime = Math.floor((Date.now() - intervalMs) / intervalMs) * intervalMs - 1;
 const outOfSampleStart = endTime - days * DAY_MS + 1;
 const startTime = outOfSampleStart - warmupDays * DAY_MS;
-console.log("Downloading public Binance USDⓈ-M history. No private credentials or real orders are used.");
+console.error("Downloading public Binance USDⓈ-M history. No private credentials or real orders are used.");
 const history = await fetchFuturesHistoricalData({
   symbols, interval, startTime, endTime, minCoveragePct, includeMarkPrice: true
 });
