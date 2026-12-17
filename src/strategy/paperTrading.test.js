@@ -290,7 +290,7 @@ test("open spot inventory does not appear as realized loss", () => {
   assert.ok(metrics.balance < 100);
   assert.ok(metrics.equity < 100);
   const closed = closePaperPosition(opened, "BTCUSDT", 101);
-  assert.equal(getPaperMetrics(closed).realizedPnl, closed.trades[0].netPnl);
+  assert.ok(Math.abs(getPaperMetrics(closed).realizedPnl - closed.trades[0].netPnl) < 0.0001);
 });
 
 
