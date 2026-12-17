@@ -293,3 +293,51 @@ test("spread rate must be non-negative", () => {
     settings: { spreadRate: -0.001 }
   }), /risk settings/);
 });
+
+
+test("future candles cannot change the indicators visible at an earlier signal timestamp", () => {
+  const base = [
+    candle(0, { close: 100 }), candle(1, { close: 100.1 }),
+    candle(2, { open: 100.1, high: 100.5, low: 99.9, close: 100.2 }),
+    candle(3, { open: 100.2, high: 100.6, low: 100, close: 100.3 })
+  ];
+  const futureShock = [
+    candle(4, { open: 500, high: 900, low: 400, close: 850 }),
+    candle(5, { open: 850, high: 1200, low: 800, close: 1100 })
+  ];
+  const firstSnapshot = (candles) => {
+    let snapshot = null;
+    runBacktest({
+      candlesBySymbol: { BTCUSDT: candles },
+      startTime: base[1].closeTime,
+      endTime: base[2].closeTime,
+      settings: { minNetRewardRisk: 0 },
+      evaluator: (market) => {
+        if (!snapshot) snapshot = {
+          price: market.price,
+          fiveMinutePrice: market.timeframes["5m"].price,
+          fifteenMinuteEma20: market.timeframes["15m"].ema20,
+          oneHourEma20: market.timeframes["1h"].ema20,
+          fourHourEma20: market.timeframes["4h"].ema20
+        };
+        return { decision: "WAIT", score: 0, reasons: [], tradePlan: null };
+      }
+    });
+    return snapshot;
+  };
+  assert.deepEqual(firstSnapshot(base), firstSnapshot([...base, ...futureShock]));
+});
+
+test("higher timeframe aggregation never exposes a candle before its close timestamp", () => {
+  const candles = Array.from({ length: 36 }, (_, index) => candle(index, {
+    close: 100 + index,
+    high: 100.5 + index,
+    low: 99.5 + index
+  }));
+  const result = aggregateCandles(candles, 60);
+  assert.equal(result.length, 3);
+  for (const hourly of result) {
+    assert.equal(hourly.closeTime, hourly.openTime + 60 * 60 * 1000 - 1);
+    assert.ok(hourly.closeTime <= candles.at(-1).closeTime);
+  }
+});
