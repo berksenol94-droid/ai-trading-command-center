@@ -19,7 +19,7 @@ The simulator requires fresh bid/ask data and valid exchange quantity/notional f
 
 ## Historical Futures backtest
 
-`src/strategy/futuresBacktest.js` is a separate deterministic USDⓈ-M Futures historical paper engine. It accepts OHLC candles, timestamped signals, funding rows and optional mark-price candles; it does not submit orders. `src/strategy/futuresHistoricalData.js` retrieves public contract candles, mark-price candles and funding settlements with pagination, deduplication and coverage checks, and rebuilds scanner signals from completed historical candles.
+`src/strategy/futuresBacktest.js` is a separate deterministic USDⓈ-M Futures historical paper engine. It accepts OHLC candles, timestamped signals, funding rows and optional mark-price candles; it does not submit orders. `src/strategy/futuresHistoricalData.js` retrieves public contract candles, mark-price candles, funding settlements and active USDT perpetual exchange filters with pagination, deduplication and coverage checks, and rebuilds scanner signals from completed historical candles.
 
 - Signals are timestamped at a completed candle close; entry is no earlier than the next candle open, and that entry candle's OHLC is evaluated for exits.
 - Supports isolated-margin LONG and SHORT, with leverage clamped to 5x.
@@ -30,7 +30,7 @@ The simulator requires fresh bid/ask data and valid exchange quantity/notional f
 - Liquidation checks use mark-price candle OHLC when supplied and fail closed if supplied mark history does not cover contract candles.
 - Each symbol's signals are aligned to that symbol's own preceding closed candle, even if another symbol has missing timestamps.
 - Remaining positions are marked out at the final available close; the final equity-curve point reconciles to realized ending balance.
-- Run a prepared public-data simulation with `npm run backtest:futures -- --days=30` (optional `--symbols=BTCUSDT,ETHUSDT`, `--min-coverage=99.5`). For chronological out-of-sample folds use `npm run backtest:futures -- --days=90 --folds=3 --warmup-days=15`. The runner downloads warm-up history, calculates signals only from candles closed at each decision timestamp, and prints a JSON report without writing files or placing orders.
+- Run a prepared public-data simulation with `npm run backtest:futures -- --days=30` (optional `--symbols=BTCUSDT,ETHUSDT`, `--min-coverage=99.5`). For chronological out-of-sample folds use `npm run backtest:futures -- --days=90 --folds=3 --warmup-days=15`. The runner downloads warm-up history, calculates signals only from candles closed at each decision timestamp, applies exchange tick/lot/min-notional rules and prints a JSON report without writing files or placing orders. A manual GitHub Actions workflow can run the same job and retain the JSON report as a 30-day artifact.
 - Dashboard controls and chronological Futures walk-forward folds are not yet integrated.
 
 Input contract:
