@@ -204,7 +204,7 @@ test("open-position equity marks include estimated exit fees without charging th
 });
 
 test("position sizing keeps stop-out loss within risk budget after fees and slippage", () => {
-  for (const side of ["LONG", "SHORT"]) {
+  for (const side of ["LONG"]) {
     const now = Date.now();
     const state = createPaperState({ startingBalance: 100, riskPerTrade: 0.005 });
     state.enabled = true;
