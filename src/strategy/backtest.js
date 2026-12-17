@@ -1,6 +1,7 @@
 import { calculateIndicators } from "../../server/indicators.js";
 import { evaluateMarket } from "./scanner.js";
 import { getDerivativesContextAt } from "./derivativesIntelligence.js";
+import { classifyMarketRegime } from "./marketRegime.js";
 
 export const BACKTEST_DEFAULTS = Object.freeze({
   startingBalance: 100,
@@ -120,6 +121,12 @@ function summarise(trades, startingBalance, endingBalance, maxDrawdownPct, fees,
       averageLoss: itemLosses.length ? round(-lossTotal / itemLosses.length, 4) : 0
     };
   };
+  const byRegime = Object.fromEntries(["UPTREND", "DOWNTREND", "RANGE", "HIGH_VOLATILITY", "UNKNOWN"].map((regime) => [
+    regime, breakdown(closed.filter((trade) => trade.marketRegime === regime))
+  ]));
+  const byRegimeAndSide = Object.fromEntries(["UPTREND", "DOWNTREND", "RANGE", "HIGH_VOLATILITY", "UNKNOWN"].map((regime) => [
+    regime, Object.fromEntries(["LONG", "SHORT"].map((side) => [side, breakdown(closed.filter((trade) => trade.marketRegime === regime && trade.side === side))]))
+  ]));
   const bySide = Object.fromEntries(["LONG", "SHORT"].map((side) => [
     side, breakdown(closed.filter((trade) => trade.side === side))
   ]));
@@ -157,6 +164,8 @@ function summarise(trades, startingBalance, endingBalance, maxDrawdownPct, fees,
     averageDurationMinutes,
     maxConsecutiveLosses: maxLossStreak,
     bySide,
+    byRegime,
+    byRegimeAndSide,
     byExitReason,
     byScoreBand,
     estimatedFees: round(fees, 4),
@@ -330,6 +339,8 @@ export function runBacktest({
       estimatedRiskPctOfEquity: round((riskPerUnit * qty / equity) * 100, 3),
       sizingMode: fixedLeverageMode ? "FIXED_PER_POSITION_LEVERAGE" : "RISK_BUDGET",
       netRewardRisk: round(netRR, 3), signalScore: finite(signal.score) ? signal.score : null,
+       marketRegime: signal.marketRegime?.regime || "UNKNOWN",
+       marketRegimeAtrPct1h: finite(signal.marketRegime?.atrPct1h) ? round(signal.marketRegime.atrPct1h, 4) : null,
       signalReasons: Array.isArray(signal.reasons) ? signal.reasons.slice(0, 8) : [],
       derivativesContext: signal.derivativesContext ? {
         oiChangePct6h: signal.derivativesContext.oiChangePct6h,
@@ -446,6 +457,7 @@ export function runBacktest({
         ? getDerivativesContextAt(derivativesBySymbol[symbol], time)
         : null;
       const signal = evaluator(market, derivatives);
+       signal.marketRegime = classifyMarketRegime(market);
       signalDiagnostics.evaluatedCandles += 1;
       const technicalDecision = signal?.technicalDecision ?? signal?.decision;
       if (technicalDecision === "LONG") {
