@@ -193,6 +193,20 @@ export function runFuturesBacktest({
     const currentBars = Object.fromEntries(symbols.map(s => [s, byTime[s].get(time)]));
     const marks = Object.fromEntries(symbols.filter(s => currentBars[s]).map(s => [s, currentBars[s].close]));
 
+    // Entry signals are looked up using the previous candle's close timestamp.
+    // The current candle open is the earliest permissible fill.
+    if (!dailyLocked && i > 0) {
+      for (const symbol of symbols) {
+        const bar = currentBars[symbol];
+        if (!bar) continue;
+        const previousClose = timeline[i - 1];
+        const signal = signalMaps[symbol].get(previousClose);
+        if (!signal || previousClose <= lastSignalTime[symbol]) continue;
+        lastSignalTime[symbol] = previousClose;
+        open(symbol, bar, signal, bar.openTime);
+      }
+    }
+
     // Funding is settled only for positions open at the funding timestamp.
     for (const p of [...positions]) {
       for (const row of funding[p.symbol]) {
@@ -236,19 +250,6 @@ export function runFuturesBacktest({
     maxDrawdownPct = Math.max(maxDrawdownPct, equityPeak > 0 ? (equityPeak - currentEquity) / equityPeak * 100 : 0);
     if (dayStartEquity - currentEquity >= dayStartEquity * settings.dailyLossLimit) dailyLocked = true;
 
-    // Entry signals are looked up using the previous candle's close timestamp.
-    // The current candle open is the earliest permissible fill.
-    if (!dailyLocked && i > 0) {
-      for (const symbol of symbols) {
-        const bar = currentBars[symbol];
-        if (!bar) continue;
-        const previousClose = timeline[i - 1];
-        const signal = signalMaps[symbol].get(previousClose);
-        if (!signal || previousClose <= lastSignalTime[symbol]) continue;
-        lastSignalTime[symbol] = previousClose;
-        open(symbol, bar, signal, bar.openTime);
-      }
-    }
     equityCurve.push({ time, equity: round(equity(marks), 4) });
   }
 
