@@ -469,7 +469,7 @@ export function runBacktest({
       const derivatives = derivativesBySymbol?.[symbol]
         ? getDerivativesContextAt(derivativesBySymbol[symbol], time)
         : null;
-      const signal = evaluator(market, derivatives);
+      const signal = evaluator(market, derivatives ?? {});
        signal.marketRegime = classifyMarketRegime(market);
       signalDiagnostics.evaluatedCandles += 1;
       const technicalDecision = signal?.technicalDecision ?? signal?.decision;
