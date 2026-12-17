@@ -345,3 +345,30 @@ test("spot paper mode blocks entries without a fresh valid Binance order book", 
     assert.equal(next.trades.length, 0);
   }
 });
+
+
+test("paper position processes every unseen candle and does not miss an earlier stop", () => {
+  const now = Date.now();
+  const state = createPaperState({ startingBalance: 100 });
+  state.enabled = true;
+  const opened = processPaperSnapshot(state, [market("BTCUSDT", 100, now)], [signal()], now);
+  assert.equal(opened.positions.length, 1);
+  const position = opened.positions[0];
+  const firstCloseTime = position.lastCandleTime + 5 * 60 * 1000;
+  const candles = [
+    { openTime: firstCloseTime - 300000, closeTime: firstCloseTime, open: 100, high: 101, low: 99, close: 100, volume: 1 },
+    { openTime: firstCloseTime, closeTime: firstCloseTime + 300000, open: 100, high: 100.5, low: position.stop - 0.01, close: position.stop - 0.005, volume: 1 },
+    { openTime: firstCloseTime + 300000, closeTime: firstCloseTime + 600000, open: 99, high: 100, low: 98, close: 99, volume: 1 }
+  ];
+  const updated = processPaperSnapshot(
+    opened,
+    [{ ...market("BTCUSDT", 99, now + 1000), candles }],
+    [],
+    now + 1000
+  );
+  assert.equal(updated.positions.length, 0);
+  assert.equal(updated.trades[0].status, "CLOSED");
+  assert.equal(updated.trades[0].exitReason, "STOP_LOSS");
+  assert.equal(updated.trades[0].closedAt != null, true);
+  assert.equal(updated.lastProcessed.BTCUSDT, candles[2].closeTime);
+});
