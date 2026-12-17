@@ -1,3 +1,4 @@
+import { normalizeSpotQuantity } from "./spotFilters.js";
 export const PAPER_DEFAULTS = Object.freeze({
   startingBalance: 100,
   riskPerTrade: 0.005,
@@ -199,8 +200,10 @@ function openPosition(state, market, signal, now) {
   const availableNotional = Math.max(0, Math.min(metrics.equity * state.settings.maxLeverage - usedNotional, state.balance));
   const maxQtyByExposure = availableNotional / entryFill;
   const maxQtyByCash = state.balance / (entryFill * (1 + state.settings.feeRate));
-  const qty = Math.min(riskQty, maxQtyByExposure, maxQtyByCash);
-  if (!Number.isFinite(qty) || qty <= 0) return;
+  const rawQty = Math.min(riskQty, maxQtyByExposure, maxQtyByCash);
+  const normalized = normalizeSpotQuantity(rawQty, entryFill, market.exchangeFilters);
+  if (!normalized.valid) return;
+  const qty = normalized.quantity;
 
   const notional = entryFill * qty;
   const entryFee = notional * state.settings.feeRate;
@@ -215,6 +218,7 @@ function openPosition(state, market, signal, now) {
     stop: round(plan.stop, 8), target1: round(plan.target1, 8), target2: round(plan.target2, 8),
     riskBudget: round(riskBudget, 4), entryFee: round(entryFee, 6), netRewardRisk: round(netRewardRisk, 3),
     netPnl: round(-entryFee, 6), partialExits: [], strategyVersion: signal.strategyVersion,
+    exchangeFilterSource: market.exchangeFilters.source || "BINANCE_SPOT_EXCHANGE_INFO",
     signalScore: Number.isFinite(signal.score) ? signal.score : null,
     signalReasons: Array.isArray(signal.reasons) ? signal.reasons.slice(0, 8) : []
   };
