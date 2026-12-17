@@ -136,6 +136,31 @@ export function createPaperStore(db) {
         if (ownsClient) client.release();
       }
     },
+    async saveMarketCandles(candles) {
+      if (!Array.isArray(candles)) throw new Error("Market candles must be an array.");
+      await ensureSchema();
+      let inserted = 0;
+      for (const candle of candles.slice(-100)) {
+        const values = [
+          candle?.symbol, candle?.timeframe, candle?.openTime, candle?.closeTime,
+          candle?.open, candle?.high, candle?.low, candle?.close, candle?.volume,
+          candle?.source || "BINANCE_SPOT"
+        ];
+        const [symbol, timeframe, openTime, closeTime, open, high, low, close, volume, source] = values;
+        if (typeof symbol !== "string" || !/^[A-Z0-9]{3,20}$/.test(symbol) ||
+            timeframe !== "5m" || ![openTime, closeTime, open, high, low, close, volume].every(Number.isFinite) ||
+            openTime < 0 || closeTime < openTime || [open, high, low, close].some((price) => price <= 0) ||
+            high < low || volume < 0 || source !== "BINANCE_SPOT") {
+          throw new Error("Invalid Binance Spot candle; refusing to persist.");
+        }
+        const result = await db.query(
+          "INSERT INTO market_candles (symbol, timeframe, open_time, close_time, open, high, low, close, volume, source) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (symbol, timeframe, open_time) DO NOTHING",
+          values
+        );
+        inserted += result.rowCount || 0;
+      }
+      return inserted;
+    },
     async appendEvents(events) {
       if (!Array.isArray(events)) throw new Error("Events must be an array.");
       await ensureSchema();
