@@ -2,7 +2,7 @@
 
 ## Product direction
 
-The active development direction is a Futures research and paper-simulation workflow, not a Spot-only strategy. The Spot implementation remains legacy code until the Futures paper workflow is integrated and validated.
+The active development direction is a Futures research and paper-simulation workflow, not a Spot-only strategy. The Spot implementation remains legacy code. A separate Futures paper desk is now mounted in the dashboard; its automated strategy and historical backtest integrations remain incomplete.
 
 ## Hard safety boundary
 
