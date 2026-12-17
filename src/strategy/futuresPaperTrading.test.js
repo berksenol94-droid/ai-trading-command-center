@@ -1,0 +1,127 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  FUTURES_PAPER_DEFAULTS,
+  createFuturesPaperState,
+  estimateFuturesLiquidationPrice,
+  getFuturesPaperMetrics,
+  openFuturesPaperPosition,
+  processFuturesPaperSnapshot
+} from "./futuresPaperTrading.js";
+
+const NOW = Date.parse("2026-12-17T20:00:00.000Z");
+const filters = { stepSize: 0.001, minQty: 0.001, maxQty: 1000, minNotional: 5 };
+function market(symbol = "BTCUSDT", price = 100) {
+  return {
+    symbol,
+    markPrice: price,
+    book: { bestBid: price - 0.1, bestAsk: price + 0.1, observedAt: NOW },
+    exchangeFilters: filters,
+    fundingRate: 0,
+    fundingTime: 0
+  };
+}
+function signal(side = "LONG") {
+  return {
+    symbol: "BTCUSDT",
+    decision: side,
+    tradePlan: side === "LONG"
+      ? { stop: 98, target1: 104, target2: 108 }
+      : { stop: 102, target1: 96, target2: 92 }
+  };
+}
+
+test("Futures paper defaults are isolated margin and 5x, never live execution", () => {
+  const state = createFuturesPaperState();
+  assert.equal(FUTURES_PAPER_DEFAULTS.leverage, 5);
+  assert.equal(state.mode, "PAPER_ONLY");
+  assert.equal(state.marginMode, "ISOLATED");
+  assert.equal(state.settings.leverage, 5);
+  assert.equal(state.enabled, false);
+});
+
+test("opens a virtual LONG with reserved isolated margin and a liquidation estimate", () => {
+  const state = createFuturesPaperState({ startingBalance: 100 });
+  const opened = openFuturesPaperPosition(state, market(), signal("LONG"), NOW);
+  assert.equal(opened.positions.length, 1);
+  const p = opened.positions[0];
+  assert.equal(p.side, "LONG");
+  assert.equal(p.leverage, 5);
+  assert.ok(p.isolatedWallet > 0);
+  assert.ok(p.liquidationPrice < p.entryPrice);
+  assert.ok(opened.freeBalance < 100);
+  assert.ok(Math.abs(getFuturesPaperMetrics(opened).equity - (100 - p.entryFee)) < 0.02);
+});
+
+test("opens a virtual SHORT and places liquidation above entry", () => {
+  const state = createFuturesPaperState({ startingBalance: 100 });
+  const opened = openFuturesPaperPosition(state, market(), signal("SHORT"), NOW);
+  assert.equal(opened.positions.length, 1);
+  assert.equal(opened.positions[0].side, "SHORT");
+  assert.ok(opened.positions[0].liquidationPrice > opened.positions[0].entryPrice);
+});
+
+test("leverage is clamped to a maximum of 5x", () => {
+  const state = createFuturesPaperState({ leverage: 25, maxLeverage: 20 });
+  assert.equal(state.settings.leverage, 5);
+  assert.equal(state.settings.maxLeverage, 5);
+});
+
+test("rejects stale books, invalid filters and unsafe stop geometry", () => {
+  const state = createFuturesPaperState();
+  const stale = market();
+  stale.book.observedAt = NOW - 120_000;
+  assert.equal(openFuturesPaperPosition(state, stale, signal(), NOW).positions.length, 0);
+  const noFilters = market();
+  noFilters.exchangeFilters = null;
+  assert.equal(openFuturesPaperPosition(state, noFilters, signal(), NOW).positions.length, 0);
+  assert.equal(openFuturesPaperPosition(state, market(), {
+    ...signal("LONG"), tradePlan: { stop: 101, target1: 104, target2: 108 }
+  }, NOW).positions.length, 0);
+});
+
+test("paper snapshot can open both directions only while manually enabled", () => {
+  const disabled = createFuturesPaperState();
+  assert.equal(processFuturesPaperSnapshot(disabled, [market()], [signal("LONG")], NOW).positions.length, 0);
+  const enabled = createFuturesPaperState();
+  enabled.enabled = true;
+  const opened = processFuturesPaperSnapshot(enabled, [market()], [signal("SHORT")], NOW);
+  assert.equal(opened.positions.length, 1);
+  assert.equal(opened.positions[0].side, "SHORT");
+});
+
+test("liquidation closes the isolated position without touching free balance beyond its margin", () => {
+  const state = createFuturesPaperState({ startingBalance: 100 });
+  const opened = openFuturesPaperPosition(state, market(), signal("LONG"), NOW);
+  const beforeFree = opened.freeBalance;
+  const stressed = { ...market("BTCUSDT", 60), book: { bestBid: 59.9, bestAsk: 60.1, observedAt: NOW + 1_000 } };
+  const closed = processFuturesPaperSnapshot(opened, [stressed], [], NOW + 1_000);
+  assert.equal(closed.positions.length, 0);
+  assert.ok(closed.freeBalance >= beforeFree);
+  assert.equal(closed.trades[0].exitReason, "LIQUIDATION");
+});
+
+test("funding settlement is charged to LONG and credited to SHORT isolated wallets", () => {
+  const long = openFuturesPaperPosition(createFuturesPaperState(), market(), signal("LONG"), NOW);
+  const short = openFuturesPaperPosition(createFuturesPaperState(), market(), signal("SHORT"), NOW);
+  const fundingTime = NOW + 10_000;
+  const longNext = processFuturesPaperSnapshot(long, [{
+    ...market("BTCUSDT", 100),
+    book: { bestBid: 99.9, bestAsk: 100.1, observedAt: fundingTime },
+    fundingRate: 0.001,
+    fundingTime
+  }], [], fundingTime);
+  const shortNext = processFuturesPaperSnapshot(short, [{
+    ...market("BTCUSDT", 100),
+    book: { bestBid: 99.9, bestAsk: 100.1, observedAt: fundingTime },
+    fundingRate: 0.001,
+    fundingTime
+  }], [], fundingTime);
+  assert.ok(longNext.positions[0].isolatedWallet < long.positions[0].isolatedWallet);
+  assert.ok(shortNext.positions[0].isolatedWallet > short.positions[0].isolatedWallet);
+});
+
+test("liquidation estimate returns null for invalid position inputs", () => {
+  assert.equal(estimateFuturesLiquidationPrice(null), null);
+  assert.equal(estimateFuturesLiquidationPrice({ side: "LONG", remainingQty: 0, entryPrice: 100, isolatedWallet: 10 }), null);
+});
