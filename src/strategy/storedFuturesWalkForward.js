@@ -51,11 +51,15 @@ export async function runStoredFuturesWalkForward({
       const contractTimes = new Set(contract.map((item) => item.openTime));
       const markTimes = new Set(marks.map((item) => item.openTime));
       const common = new Set([...contractTimes].filter((time) => markTimes.has(time)));
+      const fundingRecords = history.derivativesBySymbol[symbol].funding.filter((item) =>
+        item.fundingTime >= window.warmupStart && item.fundingTime <= window.testEnd
+      ).length;
       timestampSets[symbol] = common;
       coverage[symbol] = {
         expectedCandles,
         contractCandles: contract.length,
         markPriceCandles: marks.length,
+        fundingRecords,
         contractCoveragePct: Number((contract.length / expectedCandles * 100).toFixed(3)),
         markCoveragePct: Number((marks.length / expectedCandles * 100).toFixed(3)),
         alignedCoveragePct: Number((common.size / expectedCandles * 100).toFixed(3))
@@ -67,7 +71,7 @@ export async function runStoredFuturesWalkForward({
     const insufficient = Object.entries(coverage).filter(([, item]) =>
       item.contractCoveragePct < FUTURES_MINIMUM_COVERAGE_PCT ||
       item.markCoveragePct < FUTURES_MINIMUM_COVERAGE_PCT ||
-      item.alignedCoveragePct < FUTURES_MINIMUM_COVERAGE_PCT
+      item.alignedCoveragePct < FUTURES_MINIMUM_COVERAGE_PCT || item.fundingRecords < 1
     );
     if (insufficient.length || sharedCoveragePct < FUTURES_MINIMUM_COVERAGE_PCT) {
       const details = insufficient.map(([symbol, item]) =>
