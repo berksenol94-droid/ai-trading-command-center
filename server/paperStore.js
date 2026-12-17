@@ -34,6 +34,15 @@ CREATE TABLE IF NOT EXISTS market_candles (
 CREATE INDEX IF NOT EXISTS market_candles_close_time_idx ON market_candles (symbol, timeframe, close_time);
 `;
 
+function normalizeEventTimestamp(event) {
+  const candidate = typeof event?.at === "string" && Number.isFinite(Date.parse(event.at))
+    ? Date.parse(event.at)
+    : (Number.isFinite(event?.timestamp) ? event.timestamp : NaN);
+  if (!Number.isFinite(candidate)) return null;
+  const date = new Date(candidate);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
+
 function safeEqual(left, right) {
   if (typeof left !== "string" || typeof right !== "string" || !left || !right) return false;
   const a = Buffer.from(left);
@@ -115,7 +124,7 @@ export function createPaperStore(db) {
           if (!event || typeof event.id !== "string" || !event.id || typeof event.type !== "string") continue;
           await client.query(
             "INSERT INTO paper_events (event_id, event_type, symbol, payload, occurred_at) VALUES ($1, $2, $3, $4::jsonb, $5) ON CONFLICT (event_id) DO NOTHING",
-            [event.id, event.type, typeof event.symbol === "string" ? event.symbol : null, JSON.stringify(event), typeof event.at === "string" && Number.isFinite(Date.parse(event.at)) ? new Date(event.at).toISOString() : (Number.isFinite(event.timestamp) ? new Date(event.timestamp).toISOString() : null)]
+            [event.id, event.type, typeof event.symbol === "string" ? event.symbol : null, JSON.stringify(event), normalizeEventTimestamp(event)]
           );
         }
         if (transactional) await client.query("COMMIT");
@@ -137,7 +146,7 @@ export function createPaperStore(db) {
         if (!event || typeof event.id !== "string" || !event.id || typeof event.type !== "string") continue;
         const result = await db.query(
           "INSERT INTO paper_events (event_id, event_type, symbol, payload, occurred_at) VALUES ($1, $2, $3, $4::jsonb, $5) ON CONFLICT (event_id) DO NOTHING",
-          [event.id, event.type, typeof event.symbol === "string" ? event.symbol : null, JSON.stringify(event), typeof event.at === "string" && Number.isFinite(Date.parse(event.at)) ? new Date(event.at).toISOString() : (Number.isFinite(event.timestamp) ? new Date(event.timestamp).toISOString() : null)]
+          [event.id, event.type, typeof event.symbol === "string" ? event.symbol : null, JSON.stringify(event), normalizeEventTimestamp(event)]
         );
         inserted += result.rowCount || 0;
       }
