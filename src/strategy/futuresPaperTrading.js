@@ -84,6 +84,7 @@ export function createFuturesPaperState(overrides = {}) {
     trades: [],
     events: [],
     lastFundingTime: {},
+    lastSignalCandleBySymbol: {},
     createdAt: new Date().toISOString()
   };
 }
@@ -287,9 +288,12 @@ export function processFuturesPaperSnapshot(previous, markets, signals, now = Da
   if (state.enabled && state.positions.length < state.settings.maxOpenPositions) {
     const loss = state.dayStartEquity - getFuturesPaperMetrics(state).equity;
     if (loss < state.dayStartEquity * state.settings.dailyLossLimit) {
+      state.lastSignalCandleBySymbol ||= {};
       for (const signal of signals.filter((s) => ["LONG", "SHORT"].includes(s.decision) && s.tradePlan)) {
         const market = marketBySymbol[signal.symbol];
-        if (!market) continue;
+        const candleTime = Number(signal.signalCandleCloseTime || market?.lastClosedCandle?.closeTime || 0);
+        if (!market || !candleTime || candleTime <= Number(state.lastSignalCandleBySymbol[signal.symbol] || 0)) continue;
+        state.lastSignalCandleBySymbol[signal.symbol] = candleTime;
         const next = openFuturesPaperPosition(state, market, signal, now);
         if (next.positions.length > state.positions.length) {
           Object.assign(state, next);
