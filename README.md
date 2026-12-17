@@ -1,10 +1,17 @@
 # AI Trading Command Center
 
-Futures paper-simulation research dashboard in active development. The dashboard now includes a separate Binance USDⓈ-M Futures paper desk alongside legacy Spot research panels; see `docs/FUTURES_PAPER_MODE.md` for scope and validation status.
+Binance USDⓈ-M Futures paper-simulation research dashboard in active development. The Futures paper desk is the active target; legacy Spot research panels remain in the repository.
 
-## Active development direction
+## Active Futures direction
 
-The current target is Binance USDⓈ-M Futures paper simulation with LONG/SHORT, isolated margin and a default 5x leverage cap. No real order execution is allowed. The Futures paper desk uses a separate ledger and public USDⓈ-M market endpoints. It scans BTCUSDT, ETHUSDT, SOLUSDT and WIFUSDT across 5m/15m/1h/4h closed candles with EMA, RSI, MACD, ATR and VWAP, then supports virtual LONG/SHORT execution only after manual enable. The automation defaults OFF and resets OFF after reload. Historical Futures backtesting and walk-forward validation remain outstanding. Do not treat the app as production-validated until the end-to-end validation gates in `docs/FUTURES_PAPER_MODE.md` are complete.
+- Binance USDⓈ-M Futures paper simulation only; no authenticated order execution.
+- LONG/SHORT, ISOLATED margin, default and hard-capped 5x leverage.
+- BTCUSDT, ETHUSDT, SOLUSDT and WIFUSDT scanner across closed 5m/15m/1h/4h candles.
+- Paper automation starts OFF and is forced OFF after reload.
+- A separate deterministic historical Futures backtest library now supports next-candle entries, isolated collateral, fees, spread/slippage proxies, funding, liquidation-first conservative OHLC handling, and separate LONG/SHORT statistics.
+- The historical backtest accepts prepared candle/signal/funding fixtures; automated Futures historical data collection and walk-forward validation are still outstanding.
+
+See `docs/FUTURES_PAPER_MODE.md` for exact scope, input contract, limitations and remaining validation gates.
 
 ## Legacy Spot operating model (not the active target)
 
