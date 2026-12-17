@@ -145,3 +145,22 @@ test("partial take-profit books its PnL exactly once and moves stop to entry", (
   assert.ok(Math.abs(after.realizedPartialPnl - next.trades[0].partialExit.pnl) < 1e-8);
   assert.ok(after.realizedPartialPnl > 0);
 });
+
+test("does not replay the same closed candle after TP1 moves the stop", () => {
+  const opened = openFuturesPaperPosition(createFuturesPaperState(), market(), signal("LONG"), NOW);
+  const candleMarket = {
+    ...market("BTCUSDT", 104.5),
+    book: { bestBid: 104.4, bestAsk: 104.6, observedAt: NOW + 300_001 },
+    lastClosedCandle: { open: 100, high: 105, low: 100, close: 104.5, closeTime: NOW + 300_000 }
+  };
+  const afterTarget = processFuturesPaperSnapshot(opened, [candleMarket], [], NOW + 300_001);
+  assert.equal(afterTarget.positions[0].target1Done, true);
+  const repeatedCandle = {
+    ...candleMarket,
+    book: { ...candleMarket.book, observedAt: NOW + 300_002 },
+    lastClosedCandle: { ...candleMarket.lastClosedCandle, low: 99 }
+  };
+  const repeated = processFuturesPaperSnapshot(afterTarget, [repeatedCandle], [], NOW + 300_002);
+  assert.equal(repeated.positions.length, 1);
+  assert.equal(repeated.positions[0].target1Done, true);
+});
