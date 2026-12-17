@@ -71,16 +71,14 @@ export async function runStoredSpotWalkForward({
     const insufficient = Object.entries(coverage).filter(([, item]) =>
       item.coveragePct < MINIMUM_COVERAGE_PCT
     );
-    const commonOpenTimes = (candlesBySymbol[symbols[0]] || [])
-      .filter((candle) => candle.openTime >= window.warmupStart && candle.openTime <= window.testEnd)
-      .map((candle) => candle.openTime)
-      .filter((openTime) => symbols.every((symbol) =>
-        (candlesBySymbol[symbol] || []).some((candle) =>
-          candle.openTime === openTime &&
-          candle.openTime >= window.warmupStart &&
-          candle.openTime <= window.testEnd
-        )
-      ));
+    const openTimesBySymbol = Object.fromEntries(symbols.map((symbol) => [
+      symbol,
+      new Set((candlesBySymbol[symbol] || [])
+        .filter((candle) => candle.openTime >= window.warmupStart && candle.openTime <= window.testEnd)
+        .map((candle) => candle.openTime))
+    ]));
+    const commonOpenTimes = [...openTimesBySymbol[symbols[0]]]
+      .filter((openTime) => symbols.every((symbol) => openTimesBySymbol[symbol].has(openTime)));
     const commonCoveragePct = Number((commonOpenTimes.length / expectedCandles * 100).toFixed(3));
     if (insufficient.length || commonCoveragePct < MINIMUM_COVERAGE_PCT) {
       const details = insufficient.map(([symbol, item]) =>
