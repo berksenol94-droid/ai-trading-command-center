@@ -154,7 +154,7 @@ function App() {
       const symbols = await Promise.all(SYMBOLS.map(async (symbol) => {
         const [frames, binanceBook] = await Promise.all([
           Promise.all(timeframes.map(async (interval) => {
-          const url = new URL("https://fapi.binance.com/fapi/v1/klines");
+          const url = new URL("https://api.binance.com/api/v3/klines");
           url.searchParams.set("symbol", symbol);
           url.searchParams.set("interval", interval);
           url.searchParams.set("limit", "160");
