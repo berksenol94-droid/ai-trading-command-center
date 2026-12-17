@@ -8,6 +8,7 @@ import { requestMarketCommentary } from "./ai.js";
 import { loadMarketIntelligence } from "../worker/marketIntelligence.js";
 import { getBinanceReadOnlyAccount, hasValidAccountAccessToken, createAccountSession, isValidAccountSession, getAccountSessionCookie } from "./binanceAccount.js";
 import { getConfiguredPaperStore, createPaperSession, isValidPaperSession, getPaperSessionCookie } from "./paperStore.js";
+import { createMarketCandleCollector } from "./marketCollector.js";
 
 const app = express();
 const port = Number(process.env.PORT) || 3000;
@@ -251,6 +252,20 @@ if (process.env.NODE_ENV === "production") {
   const dist = path.resolve(here, "../dist");
   app.use(express.static(dist));
   app.get("*splat", (_req, res) => res.sendFile(path.join(dist, "index.html")));
+}
+
+let stopMarketCollector = null;
+if (process.env.MARKET_CANDLE_COLLECTOR_ENABLED === "true" && process.env.DATABASE_URL) {
+  getConfiguredPaperStore()
+    .then(async (store) => {
+      await store.initialize();
+      const collector = createMarketCandleCollector({ store });
+      stopMarketCollector = collector.start();
+      console.log("Binance Spot 5m candle collector enabled.");
+    })
+    .catch((error) => {
+      console.error("Binance Spot candle collector could not start:", error.message || error);
+    });
 }
 
 const server = app.listen(port, "0.0.0.0", () => {
