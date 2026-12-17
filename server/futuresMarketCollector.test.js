@@ -41,6 +41,7 @@ test("collector atomically saves closed Futures candles, funding and mark snapsh
     logger: { warn() {} }
   });
   const result = await collector.runOnce();
+  assert.equal(result.error, undefined, result.error);
   assert.equal(result.fetched, 2);
   assert.equal(result.fundingRecords, 1);
   assert.equal(savedBatch.markCandles.length, 1);
