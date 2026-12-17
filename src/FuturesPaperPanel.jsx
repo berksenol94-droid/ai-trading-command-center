@@ -112,6 +112,7 @@ export default function FuturesPaperPanel() {
     (snapshot?.symbols || []).map((market) => [market.symbol, market.markPrice])
   ), [snapshot]);
   const metrics = useMemo(() => getFuturesPaperMetrics(state, prices), [state, prices]);
+  const dataGapEvent = state.events.find((event) => event.type === "DATA_GAP_PAUSE");
   const signals = snapshot?.symbols?.map((market) => ({
     symbol: market.symbol,
     ...evaluateMarket(market, { allowShort: true })
@@ -173,6 +174,7 @@ export default function FuturesPaperPanel() {
     </div>
 
     {error && <div className="fpp-error">{error}</div>}
+    {dataGapEvent && <div className="fpp-error">Veri boşluğu algılandı; otomatik Futures yönetimi durduruldu. Açık pozisyonları kontrol et ve gerekirse manuel kapat.</div>}
     <div className="fpp-status">
       <span className={state.enabled ? "fpp-dot active" : "fpp-dot"} />
       {state.enabled ? "Sanal sinyal motoru açık" : "Sanal sinyal motoru kapalı"}
