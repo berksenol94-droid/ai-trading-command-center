@@ -37,7 +37,7 @@ test("fails closed when a historical fold has less than 99.5% candle coverage", 
 
 test("rejects low shared timestamp coverage even when each symbol passes individually", async () => {
   const shortStart = start;
-  const shortEnd = shortStart + 2 * DAY - 1;
+  const shortEnd = shortStart + 2 * DAY + FIVE_MINUTES - 1;
   const rows = Array.from({ length: 2 * DAY / FIVE_MINUTES }, (_, index) => {
     const openTime = shortStart + index * FIVE_MINUTES;
     return {
