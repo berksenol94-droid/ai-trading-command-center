@@ -78,7 +78,7 @@ async function main() {
 
   const windows = buildWalkForwardWindows({ startTime: dataStart, endTime: dataEnd, warmupDays: WARMUP_DAYS, testDays: TEST_DAYS });
   const folds = windows.map((window, index) => {
-    const result = runBacktest({ candlesBySymbol, startTime: window.testStart, endTime: window.testEnd, settings: { startingBalance: 100 } });
+    const result = runBacktest({ candlesBySymbol, startTime: window.testStart, endTime: window.testEnd, settings: { startingBalance: 100, maxLeverage: 1, allowShort: false } });
     return {
       index: index + 1,
       warmupStart: new Date(window.warmupStart).toISOString(),
@@ -97,7 +97,7 @@ async function main() {
     symbols: SYMBOLS,
     fetchedCandles: counts,
     dataQuality,
-    assumptions: { market: "SPOT", leverage: 1, warmupDays: WARMUP_DAYS, testDays: TEST_DAYS, startingBalancePerFold: 100, eachFoldIndependent: true },
+    assumptions: { market: "SPOT", leverage: 1, allowShort: false, warmupDays: WARMUP_DAYS, testDays: TEST_DAYS, startingBalancePerFold: 100, eachFoldIndependent: true },
     summary: metricsOnly,
     folds
   };
