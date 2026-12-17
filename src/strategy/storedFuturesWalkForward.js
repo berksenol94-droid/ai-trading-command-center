@@ -82,7 +82,7 @@ export async function runStoredFuturesWalkForward({
         details.push("cross-symbol shared=" + sharedCoveragePct + "%");
       }
       throw new Error("Futures walk-forward fold " + (index + 1) +
-        " rejected: market data coverage below " + FUTURES_MINIMUM_COVERAGE_PCT +
+        " rejected: market data or funding coverage below " + FUTURES_MINIMUM_COVERAGE_PCT +
         "% (" + details.join(", ") + ").");
     }
 
