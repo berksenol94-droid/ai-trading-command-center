@@ -41,22 +41,24 @@ async function fetchFuturesMarkets() {
   const [exchangeInfo, ...rows] = await Promise.all([
     getJson("/fapi/v1/exchangeInfo"),
     ...SYMBOLS.map(async (symbol) => {
-      const [premium, depth, candles] = await Promise.all([
+      const [premium, depth, candles, fundingRows] = await Promise.all([
         getJson("/fapi/v1/premiumIndex?symbol=" + symbol),
         getJson("/fapi/v1/depth?symbol=" + symbol + "&limit=5"),
-        getJson("/fapi/v1/klines?symbol=" + symbol + "&interval=5m&limit=2")
+        getJson("/fapi/v1/klines?symbol=" + symbol + "&interval=5m&limit=2"),
+        getJson("/fapi/v1/fundingRate?symbol=" + symbol + "&limit=1")
       ]);
       const bids = (depth.bids || []).map(([p, q]) => [Number(p), Number(q)]);
       const asks = (depth.asks || []).map(([p, q]) => [Number(p), Number(q)]);
       const bestBid = Math.max(...bids.map(([p]) => p));
       const bestAsk = Math.min(...asks.map(([p]) => p));
       const last = candles?.[candles.length - 2];
-      if (!(bestBid > 0 && bestAsk > bestBid) || !last) throw new Error(symbol + " Futures verisi eksik.");
+      const latestFunding = fundingRows?.[fundingRows.length - 1];
+      if (!(bestBid > 0 && bestAsk > bestBid) || !last || !latestFunding) throw new Error(symbol + " Futures verisi eksik.");
       return {
         symbol,
         markPrice: Number(premium.markPrice),
-        fundingRate: Number(premium.lastFundingRate),
-        fundingTime: Number(premium.nextFundingTime) - 8 * 60 * 60 * 1000,
+        fundingRate: Number(latestFunding.fundingRate),
+        fundingTime: Number(latestFunding.fundingTime),
         book: { bestBid, bestAsk, observedAt: Date.now() },
         lastClosedCandle: {
           open: Number(last[1]), high: Number(last[2]), low: Number(last[3]),
