@@ -1,0 +1,286 @@
+/**
+ * Isolated-margin Binance USDⓈ-M Futures paper simulator.
+ * This module is deliberately disconnected from authenticated exchange endpoints.
+ * It accepts public/fixture market snapshots and never submits exchange orders.
+ */
+export const FUTURES_PAPER_DEFAULTS = Object.freeze({
+  startingBalance: 100,
+  leverage: 5,
+  maxLeverage: 5,
+  marginMode: "ISOLATED",
+  riskPerTrade: 0.005,
+  dailyLossLimit: 0.015,
+  feeRate: 0.0004,
+  slippageRate: 0.0002,
+  maintenanceMarginRate: 0.005,
+  liquidationFeeRate: 0.01,
+  maxDataAgeMs: 60_000,
+  maxOpenPositions: 2,
+  minNetRewardRisk: 1.5
+});
+
+const round = (value, digits = 8) => Number(Number(value).toFixed(digits));
+const finitePositive = (value) => Number.isFinite(Number(value)) && Number(value) > 0;
+const dayKey = (time) => new Date(time).toISOString().slice(0, 10);
+const id = () => globalThis.crypto?.randomUUID?.() || "futures-paper-" + Date.now() + "-" + Math.random().toString(36).slice(2, 9);
+
+function record(state, type, message, details = {}) {
+  state.events.unshift({ id: id(), at: new Date().toISOString(), type, message, ...details });
+  state.events = state.events.slice(0, 200);
+}
+
+function validMarket(market, now, maxAgeMs) {
+  const book = market?.book;
+  return finitePositive(market?.markPrice) &&
+    book && finitePositive(book.bestBid) && finitePositive(book.bestAsk) &&
+    book.bestAsk > book.bestBid &&
+    Number.isFinite(book.observedAt) && now >= book.observedAt &&
+    now - book.observedAt <= maxAgeMs;
+}
+
+function normalizeQuantity(raw, price, filters) {
+  if (!filters || !finitePositive(filters.stepSize) || !finitePositive(filters.minQty) ||
+      !finitePositive(filters.maxQty) || !Number.isFinite(filters.minNotional) ||
+      !Number.isFinite(raw) || raw <= 0 || !finitePositive(price)) return null;
+  const step = Number(filters.stepSize);
+  const qty = Math.floor((raw + step * 1e-10) / step) * step;
+  const decimals = Math.min(12, (String(step).split(".")[1] || "").length + 2);
+  const quantity = Number(qty.toFixed(decimals));
+  const notional = quantity * price;
+  if (quantity < filters.minQty || quantity > filters.maxQty || notional < filters.minNotional ||
+      quantity > raw + 1e-10) return null;
+  return quantity;
+}
+
+export function estimateFuturesLiquidationPrice(position, maintenanceMarginRate = FUTURES_PAPER_DEFAULTS.maintenanceMarginRate) {
+  const qty = Number(position?.remainingQty);
+  const entry = Number(position?.entryPrice);
+  const wallet = Number(position?.isolatedWallet);
+  if (!(qty > 0) || !(entry > 0) || !Number.isFinite(wallet) || !(maintenanceMarginRate >= 0 && maintenanceMarginRate < 1)) return null;
+  const mmr = maintenanceMarginRate;
+  const raw = position.side === "LONG"
+    ? (entry * qty - wallet) / (qty * (1 - mmr))
+    : (wallet + entry * qty) / (qty * (1 + mmr));
+  return Number.isFinite(raw) && raw > 0 ? round(raw, 8) : null;
+}
+
+export function createFuturesPaperState(overrides = {}) {
+  const settings = { ...FUTURES_PAPER_DEFAULTS, ...overrides, marginMode: "ISOLATED" };
+  settings.maxLeverage = Math.min(5, Math.max(1, Number(settings.maxLeverage) || 5));
+  settings.leverage = Math.min(settings.maxLeverage, Math.max(1, Number(settings.leverage) || 5));
+  return {
+    version: 1,
+    product: "BINANCE_USDM_FUTURES",
+    mode: "PAPER_ONLY",
+    marginMode: "ISOLATED",
+    enabled: false,
+    settings,
+    initialBalance: settings.startingBalance,
+    freeBalance: settings.startingBalance,
+    day: dayKey(Date.now()),
+    dayStartEquity: settings.startingBalance,
+    peakEquity: settings.startingBalance,
+    positions: [],
+    trades: [],
+    events: [],
+    lastFundingTime: {},
+    createdAt: new Date().toISOString()
+  };
+}
+
+export function getFuturesPaperMetrics(state) {
+  let unrealizedPnl = 0;
+  let usedMargin = 0;
+  let notional = 0;
+  for (const p of state.positions) {
+    const mark = Number(p.markPrice || p.entryPrice);
+    const pnl = (mark - p.entryPrice) * (p.side === "LONG" ? 1 : -1) * p.remainingQty;
+    unrealizedPnl += pnl;
+    usedMargin += p.isolatedWallet;
+    notional += mark * p.remainingQty;
+  }
+  const equity = state.freeBalance + usedMargin + unrealizedPnl;
+  const peak = Math.max(Number(state.peakEquity || state.initialBalance), equity);
+  const closed = state.trades.filter((t) => t.status === "CLOSED");
+  return {
+    freeBalance: round(state.freeBalance, 4),
+    usedMargin: round(usedMargin, 4),
+    notional: round(notional, 4),
+    equity: round(equity, 4),
+    unrealizedPnl: round(unrealizedPnl, 4),
+    realizedPnl: round(closed.reduce((sum, t) => sum + Number(t.netPnl || 0), 0), 4),
+    returnPct: round((equity / state.initialBalance - 1) * 100, 3),
+    drawdownPct: round(peak > 0 ? (peak - equity) / peak * 100 : 0, 3),
+    openPositions: state.positions.length,
+    closedTrades: closed.length,
+    winRatePct: closed.length ? round(closed.filter((t) => t.netPnl > 0).length / closed.length * 100, 2) : 0
+  };
+}
+
+function closePosition(state, position, rawExit, reason, now) {
+  const exitPrice = position.side === "LONG"
+    ? rawExit * (1 - state.settings.slippageRate)
+    : rawExit * (1 + state.settings.slippageRate);
+  const grossPnl = (exitPrice - position.entryPrice) *
+    (position.side === "LONG" ? 1 : -1) * position.remainingQty;
+  const exitFee = Math.abs(exitPrice * position.remainingQty) * state.settings.feeRate;
+  const released = Math.max(0, position.isolatedWallet + grossPnl - exitFee);
+  const netPnl = position.isolatedWallet + grossPnl - exitFee - position.initialMargin;
+  state.freeBalance += released;
+  const trade = state.trades.find((t) => t.id === position.tradeId);
+  if (trade) {
+    trade.status = "CLOSED";
+    trade.exitPrice = round(exitPrice, 8);
+    trade.exitReason = reason;
+    trade.grossPnl = round(grossPnl, 6);
+    trade.exitFee = round(exitFee, 6);
+    trade.netPnl = round(netPnl, 6);
+    trade.closedAt = new Date(now).toISOString();
+    trade.fundingPaid = round(position.fundingPaid, 6);
+  }
+  state.positions = state.positions.filter((p) => p.id !== position.id);
+  record(state, reason === "LIQUIDATION" ? "LIQUIDATION" : "EXIT",
+    position.symbol + " " + position.side + " paper " + reason,
+    { symbol: position.symbol, side: position.side, exitPrice: round(exitPrice, 8), netPnl: round(netPnl, 6) });
+}
+
+export function openFuturesPaperPosition(stateInput, market, signal, now = Date.now()) {
+  const state = structuredClone(stateInput);
+  const side = signal?.decision;
+  const plan = signal?.tradePlan;
+  if (state.mode !== "PAPER_ONLY" || state.marginMode !== "ISOLATED" ||
+      !["LONG", "SHORT"].includes(side) || !plan ||
+      !validMarket(market, now, state.settings.maxDataAgeMs)) return state;
+  if (state.positions.some((p) => p.symbol === market.symbol) ||
+      state.positions.length >= state.settings.maxOpenPositions) return state;
+  const entryReference = side === "LONG" ? market.book.bestAsk : market.book.bestBid;
+  const entryPrice = entryReference * (side === "LONG"
+    ? 1 + state.settings.slippageRate : 1 - state.settings.slippageRate);
+  const stop = Number(plan.stop);
+  const target1 = Number(plan.target1);
+  const target2 = Number(plan.target2);
+  const validLevels = side === "LONG"
+    ? stop > 0 && stop < entryPrice && target1 > entryPrice && target2 > target1
+    : stop > entryPrice && target1 < entryPrice && target2 < target1;
+  if (!validLevels) return state;
+  const leverage = state.settings.leverage;
+  const riskBudget = getFuturesPaperMetrics(state).equity * state.settings.riskPerTrade;
+  const stopDistance = Math.abs(entryPrice - stop);
+  const feePerUnit = entryPrice * state.settings.feeRate + stop * state.settings.feeRate;
+  const riskPerUnit = stopDistance + feePerUnit;
+  const riskQty = riskPerUnit > 0 ? riskBudget / riskPerUnit : 0;
+  const marginQty = state.freeBalance * leverage / entryPrice;
+  const quantity = normalizeQuantity(Math.min(riskQty, marginQty), entryPrice, market.exchangeFilters);
+  if (!quantity) return state;
+  const positionNotional = quantity * entryPrice;
+  const initialMargin = positionNotional / leverage;
+  const entryFee = positionNotional * state.settings.feeRate;
+  if (initialMargin + entryFee > state.freeBalance) return state;
+  const reward = Math.abs(target2 - entryPrice) - entryPrice * state.settings.feeRate - target2 * state.settings.feeRate;
+  const netRR = reward / riskPerUnit;
+  if (!Number.isFinite(netRR) || netRR < state.settings.minNetRewardRisk) return state;
+  const tradeId = id();
+  const position = {
+    id: tradeId, tradeId, symbol: market.symbol, side,
+    leverage, marginMode: "ISOLATED",
+    entryPrice, markPrice: Number(market.markPrice),
+    initialQty: quantity, remainingQty: quantity,
+    initialMargin, isolatedWallet: initialMargin - entryFee,
+    entryFee, fundingPaid: 0,
+    stop, target1, target2, target1Done: false,
+    openedAt: new Date(now).toISOString(),
+    liquidationPrice: null,
+    lastFundingTime: Number(market.fundingTime || 0)
+  };
+  position.liquidationPrice = estimateFuturesLiquidationPrice(position, state.settings.maintenanceMarginRate);
+  state.freeBalance -= initialMargin + entryFee;
+  state.positions.push(position);
+  state.trades.unshift({
+    id: tradeId, symbol: market.symbol, side, status: "OPEN",
+    leverage, marginMode: "ISOLATED", entryPrice: round(entryPrice, 8),
+    quantity: round(quantity, 10), notional: round(positionNotional, 4),
+    initialMargin: round(initialMargin, 4), entryFee: round(entryFee, 6),
+    riskBudget: round(riskBudget, 4), stop: round(stop, 8),
+    target1: round(target1, 8), target2: round(target2, 8),
+    liquidationPrice: position.liquidationPrice, netRewardRisk: round(netRR, 3),
+    openedAt: position.openedAt
+  });
+  record(state, "ENTRY", market.symbol + " " + side + " " + leverage + "x isolated paper position opened",
+    { symbol: market.symbol, side, leverage, quantity: round(quantity, 10), entryPrice: round(entryPrice, 8), liquidationPrice: position.liquidationPrice });
+  return state;
+}
+
+export function processFuturesPaperSnapshot(previous, markets, signals, now = Date.now()) {
+  const state = structuredClone(previous);
+  state.settings.leverage = Math.min(5, Math.max(1, Number(state.settings.leverage) || 5));
+  const today = dayKey(now);
+  if (state.day !== today) {
+    state.day = today;
+    state.dayStartEquity = getFuturesPaperMetrics(state).equity;
+  }
+  const marketBySymbol = Object.fromEntries(markets.map((m) => [m.symbol, m]));
+  for (const position of [...state.positions]) {
+    const market = marketBySymbol[position.symbol];
+    if (!market || !validMarket(market, now, state.settings.maxDataAgeMs)) continue;
+    position.markPrice = Number(market.markPrice);
+    const fundingTime = Number(market.fundingTime || 0);
+    if (fundingTime > Number(position.lastFundingTime || 0) && fundingTime <= now && Number.isFinite(market.fundingRate)) {
+      const payment = position.markPrice * position.remainingQty * Number(market.fundingRate) *
+        (position.side === "LONG" ? 1 : -1);
+      position.isolatedWallet -= payment;
+      position.fundingPaid += payment;
+      position.lastFundingTime = fundingTime;
+      record(state, "FUNDING", position.symbol + " funding settlement", { symbol: position.symbol, amount: round(payment, 6) });
+    }
+    const unrealized = (position.markPrice - position.entryPrice) *
+      (position.side === "LONG" ? 1 : -1) * position.remainingQty;
+    const maintenance = position.markPrice * position.remainingQty * state.settings.maintenanceMarginRate;
+    const liquidationFee = position.markPrice * position.remainingQty * state.settings.liquidationFeeRate;
+    if (position.isolatedWallet + unrealized <= maintenance + liquidationFee) {
+      const liq = position.liquidationPrice || position.markPrice;
+      closePosition(state, position, liq, "LIQUIDATION", now);
+      continue;
+    }
+    const candle = market.lastClosedCandle;
+    if (candle && [candle.open, candle.high, candle.low, candle.close].every(Number.isFinite)) {
+      const long = position.side === "LONG";
+      const stopHit = long ? candle.low <= position.stop : candle.high >= position.stop;
+      const tp1Hit = !position.target1Done && (long ? candle.high >= position.target1 : candle.low <= position.target1);
+      const tp2Hit = long ? candle.high >= position.target2 : candle.low <= position.target2;
+      if (stopHit) closePosition(state, position, position.stop, "STOP_LOSS", now);
+      else if (tp2Hit) closePosition(state, position, position.target2, "TAKE_PROFIT_2", now);
+      else if (tp1Hit) {
+        const qty = position.remainingQty * 0.5;
+        const exit = position.side === "LONG" ? position.target1 * (1 - state.settings.slippageRate) : position.target1 * (1 + state.settings.slippageRate);
+        const pnl = (exit - position.entryPrice) * (long ? 1 : -1) * qty;
+        const fee = exit * qty * state.settings.feeRate;
+        const releasedMargin = position.initialMargin * (qty / position.initialQty);
+        state.freeBalance += Math.max(0, releasedMargin + pnl - fee);
+        position.isolatedWallet -= releasedMargin;
+        position.initialMargin -= releasedMargin;
+        position.remainingQty -= qty;
+        position.target1Done = true;
+        position.stop = position.entryPrice;
+        const trade = state.trades.find((t) => t.id === position.tradeId);
+        if (trade) trade.partialExit = { price: round(exit, 8), quantity: round(qty, 10), pnl: round(pnl - fee, 6) };
+        record(state, "PARTIAL_EXIT", position.symbol + " TP1; stop moved to entry", { symbol: position.symbol });
+      }
+    }
+    position.liquidationPrice = estimateFuturesLiquidationPrice(position, state.settings.maintenanceMarginRate);
+  }
+  if (state.enabled && state.positions.length < state.settings.maxOpenPositions) {
+    const loss = state.dayStartEquity - getFuturesPaperMetrics(state).equity;
+    if (loss < state.dayStartEquity * state.settings.dailyLossLimit) {
+      for (const signal of signals.filter((s) => ["LONG", "SHORT"].includes(s.decision) && s.tradePlan)) {
+        const market = marketBySymbol[signal.symbol];
+        if (!market) continue;
+        const next = openFuturesPaperPosition(state, market, signal, now);
+        if (next.positions.length > state.positions.length) {
+          Object.assign(state, next);
+          break;
+        }
+      }
+    }
+  }
+  return state;
+}
