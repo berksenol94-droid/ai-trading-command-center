@@ -63,3 +63,22 @@ test("collector rejects unsupported symbols and unsafe intervals", () => {
   assert.throws(() => createMarketCandleCollector({ store, symbols: ["UNKNOWNUSDT"] }), /supported/);
   assert.throws(() => createMarketCandleCollector({ store, intervalMs: 1000 }), /at least 10 seconds/);
 });
+
+test("collector fails closed without persisting a partial multi-symbol batch", async () => {
+  let saved = 0;
+  const collector = createMarketCandleCollector({
+    store: { async saveMarketCandles(candles) { saved += candles.length; return candles.length; } },
+    symbols: ["BTCUSDT", "ETHUSDT"],
+    now: () => NOW,
+    fetchImpl: async (url) => {
+      const symbol = new URL(url).searchParams.get("symbol");
+      if (symbol === "ETHUSDT") throw new Error("symbol feed unavailable");
+      return { ok: true, json: async () => [row(NOW - 600_000, NOW - 300_001)] };
+    },
+    logger: { warn() {} }
+  });
+  const result = await collector.runOnce();
+  assert.match(result.error, /Binance public market data unavailable/);
+  assert.equal(result.fetched, 0);
+  assert.equal(saved, 0);
+});
