@@ -8,13 +8,13 @@ async function fetchCandles(symbol, startTime, endTime) {
   const candles = [];
   let cursor = startTime;
   let page = 0;
-  while (cursor <= endTime && page < 20) {
-    const url = new URL("https://fapi.binance.com/fapi/v1/klines");
+  while (cursor <= endTime && page < 40) {
+    const url = new URL("https://data-api.binance.vision/api/v3/klines");
     url.searchParams.set("symbol", symbol);
     url.searchParams.set("interval", "5m");
     url.searchParams.set("startTime", String(cursor));
     url.searchParams.set("endTime", String(endTime));
-    url.searchParams.set("limit", "1500");
+    url.searchParams.set("limit", "1000");
 
     let rows;
     let lastError;
@@ -44,10 +44,10 @@ async function fetchCandles(symbol, startTime, endTime) {
     if (!(next > cursor)) throw new Error(symbol + " veri sayfalamasında ilerleme olmadı.");
     cursor = next;
     page += 1;
-    if (rows.length < 1500) break;
+    if (rows.length < 1000) break;
     await new Promise((resolve) => setTimeout(resolve, 150));
   }
-  if (page >= 20 && cursor <= endTime) throw new Error(symbol + " için sayfa sınırına ulaşıldı.");
+  if (page >= 40 && cursor <= endTime) throw new Error(symbol + " için sayfa sınırına ulaşıldı.");
   const unique = new Map(candles.map((candle) => [candle.openTime, candle]));
   return [...unique.values()].sort((a, b) => a.openTime - b.openTime);
 }
@@ -60,20 +60,26 @@ async function main() {
   const entries = await Promise.all(SYMBOLS.map(async (symbol) => [symbol, await fetchCandles(symbol, intervalStart, testEnd)]));
   const candlesBySymbol = Object.fromEntries(entries);
   const counts = Object.fromEntries(entries.map(([symbol, candles]) => [symbol, candles.length]));
-  if (Object.values(counts).some((count) => count < 8000)) {
-    throw new Error("30 günlük test ve indikatör ısınması için yeterli geçmiş veri yok: " + JSON.stringify(counts));
+  const expectedBars = Math.floor((testEnd - intervalStart) / FIVE_MINUTES) + 1;
+  const coverage = Object.fromEntries(entries.map(([symbol, candles]) => [symbol,
+    Number((candles.length / expectedBars * 100).toFixed(3))
+  ]));
+  if (Object.values(coverage).some((value) => value < 99.5)) {
+    throw new Error("Spot mum verisi kapsaması %99.5 altında: " + JSON.stringify({ counts, coverage, expectedBars }));
   }
 
   const result = runBacktest({
     candlesBySymbol,
     startTime: testStart,
     endTime: testEnd,
-    settings: { startingBalance: 100 }
+    settings: { marketType: "SPOT", startingBalance: 100, maxLeverage: 1, allowShort: false }
   });
   const report = {
     generatedAt: new Date().toISOString(),
-    dataSource: "Binance USDⓈ-M Futures public 5m klines",
+    dataSource: "Binance Spot public 5m klines",
     fetchedCandles: counts,
+    dataCoveragePct: coverage,
+    assumptions: { market: "SPOT", leverage: 1, allowShort: false, warmupDays: 15, testDays: 30 },
     period: result.period,
     settings: result.settings,
     metrics: result.metrics,
