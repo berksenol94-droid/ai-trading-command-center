@@ -92,6 +92,8 @@ test("daily loss lock blocks new virtual Futures positions", () => {
   const state = createFuturesPaperState({ startingBalance: 100 });
   state.enabled = true;
   state.balance = 98;
+  state.day = new Date(NOW).toISOString().slice(0, 10);
+  state.dayStartEquity = 100;
   const next = processFuturesPaperSnapshot(state, [market()], [longSignal()], NOW);
   assert.equal(next.positions.length, 0);
   assert.ok(next.events.some((event) => event.type === "DAILY_LOCK"));
