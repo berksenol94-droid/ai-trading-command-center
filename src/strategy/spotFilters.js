@@ -11,7 +11,8 @@ export function parseSpotSymbolFilters(symbolInfo) {
   const minQty = number(lot?.minQty);
   const maxQty = number(lot?.maxQty);
   const minNotional = number(notional?.minNotional);
-  if (!(stepSize > 0) || !(minQty >= 0) || !(maxQty > 0) || !(minNotional >= 0)) return null;
+  if (!Number.isFinite(stepSize) || !(stepSize > 0) || !Number.isFinite(minQty) || !(minQty >= 0)
+    || !Number.isFinite(maxQty) || !(maxQty > 0) || !Number.isFinite(minNotional) || !(minNotional >= 0)) return null;
   return { stepSize, minQty, maxQty, minNotional, source: "BINANCE_SPOT_EXCHANGE_INFO" };
 }
 
@@ -21,7 +22,8 @@ export function normalizeSpotQuantity(rawQuantity, referencePrice, filters) {
     return { valid: false, quantity: 0, reason: "MISSING_OR_INVALID_EXCHANGE_FILTERS" };
   }
   const { stepSize, minQty, maxQty, minNotional } = filters;
-  if (!(stepSize > 0) || !(minQty >= 0) || !(maxQty > 0) || !(minNotional >= 0)) {
+  if (!Number.isFinite(stepSize) || !(stepSize > 0) || !Number.isFinite(minQty) || !(minQty >= 0)
+    || !Number.isFinite(maxQty) || !(maxQty > 0) || !Number.isFinite(minNotional) || !(minNotional >= 0)) {
     return { valid: false, quantity: 0, reason: "INVALID_EXCHANGE_FILTERS" };
   }
   const steps = Math.floor((rawQuantity + stepSize * 1e-10) / stepSize);
