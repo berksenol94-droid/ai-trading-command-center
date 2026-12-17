@@ -295,6 +295,9 @@ export function runBacktest({
     const net = gross - fee;
     balance += spotMode ? fill * qty - fee : net;
     position.netPnl += net;
+    if (futuresMode && position.initialMargin > 0) {
+      position.initialMargin = Math.max(0, position.initialMargin * (1 - qty / position.remainingQty));
+    }
     position.remainingQty = Math.max(0, position.remainingQty - qty);
     totalFees += fee;
     totalSpread += Math.abs(rawPrice * spreadRate) * qty;
