@@ -88,3 +88,11 @@ test("leverage override above five is clamped, never accepted", () => {
   });
   assert.equal(result.settings.leverage, 5);
 });
+
+test("applies isolated liquidation before stop when a candle crosses the liquidation threshold", () => {
+  const result = runFuturesBacktest({
+    candlesBySymbol: { BTCUSDT: bars([[100,101,99,100],[100,101,99,100],[100,101,60,70]]) },
+    signalsBySymbol: { BTCUSDT: [longSignal(T + 300000 - 1)] }
+  });
+  assert.equal(result.trades[0].exitReason, "LIQUIDATION");
+});
