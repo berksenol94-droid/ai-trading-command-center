@@ -174,7 +174,7 @@ function App() {
   }, [snapshot, intelligence]);
 
   const selected = snapshot?.symbols?.find((item) => item.symbol === selectedSymbol);
-  const radarResults = useMemo(() => (snapshot?.symbols || []).map((market) => evaluateMarket(market)), [snapshot]);
+  const radarResults = useMemo(() => (snapshot?.symbols || []).map((market) => evaluateMarket(market, { allowShort: true })), [snapshot]);
   const selectedSignal = radarResults.find((item) => item.symbol === selectedSymbol);
   const executeHistoricalBacktest = async () => {
     setBacktestLoading(true);
