@@ -292,3 +292,14 @@ test("open spot inventory does not appear as realized loss", () => {
   const closed = closePaperPosition(opened, "BTCUSDT", 101);
   assert.equal(getPaperMetrics(closed).realizedPnl, closed.trades[0].netPnl);
 });
+
+
+test("spot paper LONG entry uses the current best ask when an order-book snapshot exists", () => {
+  const now = Date.now();
+  const state = createPaperState({ startingBalance: 100 });
+  state.enabled = true;
+  const marketWithBook = { ...market("BTCUSDT", 100, now), binanceBook: { bestBid: 100, bestAsk: 100.1 } };
+  const opened = processPaperSnapshot(state, [marketWithBook], [signal("BTCUSDT", "LONG", 100)], now);
+  assert.equal(opened.positions.length, 1);
+  assert.ok(opened.positions[0].entry > 100.1);
+});
