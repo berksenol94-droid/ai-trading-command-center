@@ -1,0 +1,256 @@
+/**
+ * Deterministic USDⓈ-M Futures historical paper backtest.
+ * Signals must be keyed to a fully closed candle; fills occur no earlier than
+ * the next candle open. This module never calls an exchange or submits orders.
+ */
+export const FUTURES_BACKTEST_DEFAULTS = Object.freeze({
+  startingBalance: 100,
+  leverage: 5,
+  maxLeverage: 5,
+  riskPerTrade: 0.005,
+  dailyLossLimit: 0.015,
+  feeRate: 0.0004,
+  slippageRate: 0.0002,
+  spreadRate: 0.0002,
+  maintenanceMarginRate: 0.005,
+  liquidationFeeRate: 0.01,
+  maxOpenPositions: 2,
+  minNetRewardRisk: 1.5
+});
+
+const finite = (v) => typeof v === "number" && Number.isFinite(v);
+const round = (v, n = 6) => Number(Number(v).toFixed(n));
+const day = (t) => new Date(t).toISOString().slice(0, 10);
+const direction = (side) => side === "LONG" ? 1 : -1;
+
+function normalizeBars(input) {
+  const map = new Map();
+  for (const bar of input || []) {
+    if (![bar.openTime, bar.closeTime, bar.open, bar.high, bar.low, bar.close].every(finite)) continue;
+    if (bar.openTime < 0 || bar.closeTime <= bar.openTime || bar.low <= 0 ||
+        bar.high < bar.low || bar.open <= 0 || bar.close <= 0 ||
+        bar.open < bar.low || bar.open > bar.high || bar.close < bar.low || bar.close > bar.high) continue;
+    map.set(bar.closeTime, { ...bar });
+  }
+  return [...map.values()].sort((a, b) => a.closeTime - b.closeTime);
+}
+
+function summarize(trades, start, end, peakDrawdown, fees, funding) {
+  const wins = trades.filter(t => t.netPnl > 0);
+  const losses = trades.filter(t => t.netPnl < 0);
+  const grossWins = wins.reduce((s, t) => s + t.netPnl, 0);
+  const grossLosses = Math.abs(losses.reduce((s, t) => s + t.netPnl, 0));
+  const sideStats = Object.fromEntries(["LONG", "SHORT"].map(side => {
+    const rows = trades.filter(t => t.side === side);
+    const sideWins = rows.filter(t => t.netPnl > 0);
+    return [side, {
+      trades: rows.length,
+      wins: sideWins.length,
+      losses: rows.filter(t => t.netPnl < 0).length,
+      winRatePct: rows.length ? round(sideWins.length / rows.length * 100, 2) : 0,
+      netPnl: round(rows.reduce((s, t) => s + t.netPnl, 0), 4)
+    }];
+  }));
+  return {
+    startingBalance: round(start, 4), endingBalance: round(end, 4),
+    netPnl: round(end - start, 4),
+    returnPct: round((end / start - 1) * 100, 3),
+    maxDrawdownPct: round(peakDrawdown, 3),
+    totalTrades: trades.length, wins: wins.length, losses: losses.length,
+    winRatePct: trades.length ? round(wins.length / trades.length * 100, 2) : 0,
+    profitFactor: grossLosses ? round(grossWins / grossLosses, 3) : grossWins ? null : 0,
+    expectancyPerTrade: trades.length ? round((end - start) / trades.length, 4) : 0,
+    estimatedFees: round(fees, 4), fundingNetPaid: round(funding, 4),
+    bySide: sideStats
+  };
+}
+
+/**
+ * candlesBySymbol: { BTCUSDT: [{openTime,closeTime,open,high,low,close}] }
+ * signalsBySymbol: { BTCUSDT: [{signalCandleCloseTime,decision,tradePlan}] }
+ * fundingBySymbol: { BTCUSDT: [{fundingTime,fundingRate,markPrice?}] }
+ * The signal timestamp must match a historical candle close. A signal is only
+ * eligible on the subsequent candle, preventing same-candle/lookahead fills.
+ */
+export function runFuturesBacktest({
+  candlesBySymbol, signalsBySymbol = {}, fundingBySymbol = {},
+  startTime = -Infinity, endTime = Infinity, settings: overrides = {}
+}) {
+  const settings = { ...FUTURES_BACKTEST_DEFAULTS, ...overrides };
+  settings.maxLeverage = Math.min(5, Math.max(1, Number(settings.maxLeverage) || 5));
+  settings.leverage = Math.min(settings.maxLeverage, Math.max(1, Number(settings.leverage) || 5));
+  if (!(settings.startingBalance > 0) || !(settings.riskPerTrade > 0) ||
+      !(settings.feeRate >= 0) || !(settings.slippageRate >= 0) ||
+      !(settings.spreadRate >= 0) || !(settings.dailyLossLimit > 0 && settings.dailyLossLimit <= 1)) {
+    throw new Error("Futures backtest risk/fee settings are invalid.");
+  }
+  const symbols = Object.keys(candlesBySymbol || {});
+  if (!symbols.length) throw new Error("No Futures historical candles supplied.");
+  const bars = Object.fromEntries(symbols.map(s => [s, normalizeBars(candlesBySymbol[s])]));
+  const signalMaps = Object.fromEntries(symbols.map(s => {
+    const map = new Map();
+    for (const signal of signalsBySymbol[s] || []) {
+      if (finite(signal.signalCandleCloseTime)) map.set(signal.signalCandleCloseTime, signal);
+    }
+    return [s, map];
+  }));
+  const funding = Object.fromEntries(symbols.map(s => [s,
+    [...(fundingBySymbol[s] || [])].filter(x => finite(x.fundingTime) && finite(x.fundingRate))
+      .sort((a, b) => a.fundingTime - b.fundingTime)
+  ]));
+  const timeline = [...new Set(symbols.flatMap(s => bars[s].map(b => b.closeTime)))]
+    .filter(t => t >= startTime && t <= endTime).sort((a, b) => a - b);
+  if (timeline.length < 2) throw new Error("At least two chronological candles are required.");
+  const byTime = Object.fromEntries(symbols.map(s => [s, new Map(bars[s].map(b => [b.closeTime, b]))]));
+
+  let free = settings.startingBalance;
+  let equityPeak = free;
+  let maxDrawdownPct = 0;
+  let currentDay = "";
+  let dayStartEquity = free;
+  let dailyLocked = false;
+  let totalFees = 0;
+  let fundingNetPaid = 0;
+  let positions = [];
+  const trades = [];
+  const lastSignalTime = Object.fromEntries(symbols.map(s => [s, 0]));
+  const equityCurve = [];
+
+  const equity = marks => free + positions.reduce((sum, p) => {
+    const mark = marks[p.symbol] ?? p.entryPrice;
+    return sum + p.margin + (mark - p.entryPrice) * direction(p.side) * p.qty;
+  }, 0);
+
+  function close(p, rawPrice, reason, time) {
+    const adverse = p.side === "LONG" ? 1 - settings.slippageRate - settings.spreadRate / 2
+      : 1 + settings.slippageRate + settings.spreadRate / 2;
+    const fill = rawPrice * adverse;
+    const gross = (fill - p.entryPrice) * direction(p.side) * p.qty;
+    const fee = Math.abs(fill * p.qty) * settings.feeRate;
+    const liquidationFee = reason === "LIQUIDATION" ? Math.abs(fill * p.qty) * settings.liquidationFeeRate : 0;
+    const returned = Math.max(0, p.margin + gross - fee - liquidationFee);
+    free += returned;
+    const net = p.margin + gross - fee - liquidationFee - p.initialMargin - p.entryFee + p.fundingPaid;
+    totalFees += fee + liquidationFee;
+    p.trade.netPnl = round(net, 6);
+    p.trade.exitPrice = round(fill, 8);
+    p.trade.exitReason = reason;
+    p.trade.closedAt = time;
+    p.trade.status = "CLOSED";
+    p.trade.fundingPaid = round(p.fundingPaid, 6);
+    positions = positions.filter(x => x !== p);
+  }
+
+  function open(symbol, bar, signal, time) {
+    if (!signal || !["LONG", "SHORT"].includes(signal.decision) || !signal.tradePlan) return;
+    if (positions.some(p => p.symbol === symbol) || positions.length >= settings.maxOpenPositions) return;
+    const side = signal.decision;
+    const slip = settings.slippageRate + settings.spreadRate / 2;
+    const entry = bar.open * (side === "LONG" ? 1 + slip : 1 - slip);
+    const plan = signal.tradePlan;
+    const stop = Number(plan.stop), target = Number(plan.target2);
+    const valid = side === "LONG" ? stop > 0 && stop < entry && target > entry
+      : stop > entry && target > 0 && target < entry;
+    if (!valid) return;
+    const riskPerUnit = Math.abs(entry - stop) + (entry + stop) * settings.feeRate;
+    const rewardPerUnit = Math.abs(target - entry) - (entry + target) * settings.feeRate;
+    const rr = rewardPerUnit / riskPerUnit;
+    if (!(riskPerUnit > 0) || rr < settings.minNetRewardRisk) return;
+    const markEquity = equity({});
+    const riskBudget = markEquity * settings.riskPerTrade;
+    const riskQty = riskBudget / riskPerUnit;
+    const marginQty = free * settings.leverage / entry;
+    const qty = Math.min(riskQty, marginQty);
+    if (!(qty > 0) || !finite(qty)) return;
+    const notional = qty * entry;
+    const margin = notional / settings.leverage;
+    const entryFee = notional * settings.feeRate;
+    if (margin + entryFee > free) return;
+    free -= margin + entryFee;
+    totalFees += entryFee;
+    const trade = {
+      symbol, side, status: "OPEN", leverage: settings.leverage,
+      marginMode: "ISOLATED", entryPrice: round(entry, 8),
+      quantity: round(qty, 10), notional: round(notional, 4),
+      initialMargin: round(margin, 4), entryFee: round(entryFee, 6),
+      stop: round(stop, 8), target2: round(target, 8),
+      netRewardRisk: round(rr, 3), openedAt: time
+    };
+    trades.push(trade);
+    positions.push({ symbol, side, entryPrice: entry, qty, margin,
+      initialMargin: margin, entryFee, stop, target, lastFundingTime: time,
+      fundingPaid: 0, trade });
+  }
+
+  for (let i = 0; i < timeline.length; i += 1) {
+    const time = timeline[i];
+    const date = day(time);
+    if (date !== currentDay) {
+      currentDay = date;
+      dayStartEquity = equity({});
+      dailyLocked = false;
+    }
+    const currentBars = Object.fromEntries(symbols.map(s => [s, byTime[s].get(time)]));
+    const marks = Object.fromEntries(symbols.filter(s => currentBars[s]).map(s => [s, currentBars[s].close]));
+
+    // Funding is settled only for positions open at the funding timestamp.
+    for (const p of [...positions]) {
+      for (const row of funding[p.symbol]) {
+        if (row.fundingTime <= p.lastFundingTime || row.fundingTime > time) continue;
+        const mark = finite(row.markPrice) && row.markPrice > 0 ? row.markPrice : marks[p.symbol];
+        if (!finite(mark) || mark <= 0) continue;
+        const payment = direction(p.side) * row.fundingRate * mark * p.qty;
+        p.margin -= payment;
+        p.fundingPaid -= payment;
+        fundingNetPaid += payment;
+        p.lastFundingTime = row.fundingTime;
+      }
+    }
+
+    // OHLC ambiguity: if stop and target are both touched, stop wins.
+    for (const p of [...positions]) {
+      const bar = currentBars[p.symbol];
+      if (!bar) continue;
+      const long = p.side === "LONG";
+      const stopHit = long ? bar.low <= p.stop : bar.high >= p.stop;
+      const targetHit = long ? bar.high >= p.target : bar.low <= p.target;
+      if (stopHit) close(p, long && bar.open < p.stop ? bar.open : !long && bar.open > p.stop ? bar.open : p.stop, "STOP_LOSS", time);
+      else if (targetHit) close(p, long && bar.open > p.target ? bar.open : !long && bar.open < p.target ? bar.open : p.target, "TAKE_PROFIT", time);
+    }
+
+    const currentEquity = equity(marks);
+    equityPeak = Math.max(equityPeak, currentEquity);
+    maxDrawdownPct = Math.max(maxDrawdownPct, equityPeak > 0 ? (equityPeak - currentEquity) / equityPeak * 100 : 0);
+    if (dayStartEquity - currentEquity >= dayStartEquity * settings.dailyLossLimit) dailyLocked = true;
+
+    // Entry signals are looked up using the previous candle's close timestamp.
+    // The current candle open is the earliest permissible fill.
+    if (!dailyLocked && i > 0) {
+      for (const symbol of symbols) {
+        const bar = currentBars[symbol];
+        if (!bar) continue;
+        const previousClose = timeline[i - 1];
+        const signal = signalMaps[symbol].get(previousClose);
+        if (!signal || previousClose <= lastSignalTime[symbol]) continue;
+        lastSignalTime[symbol] = previousClose;
+        open(symbol, bar, signal, bar.openTime);
+      }
+    }
+    equityCurve.push({ time, equity: round(equity(marks), 4) });
+  }
+
+  const lastTime = timeline[timeline.length - 1];
+  const lastMarks = Object.fromEntries(symbols.map(s => [s, byTime[s].get(lastTime)?.close]).filter(([,v]) => finite(v)));
+  for (const p of [...positions]) close(p, lastMarks[p.symbol] || p.entryPrice, "END_OF_TEST", lastTime);
+  const endBalance = free;
+  const metrics = summarize(trades, settings.startingBalance, endBalance, maxDrawdownPct, totalFees, fundingNetPaid);
+  return {
+    mode: "BINANCE_USDM_FUTURES_HISTORICAL_PAPER",
+    marginMode: "ISOLATED",
+    period: { start: timeline[0], end: lastTime, candles: timeline.length },
+    settings: { ...settings },
+    metrics,
+    trades: trades.filter(t => t.status === "CLOSED"),
+    equityCurve
+  };
+}
