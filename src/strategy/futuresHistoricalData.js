@@ -77,7 +77,8 @@ function parseContractInfo(exchangeInfo, symbols) {
     const stepSize = Number(lot?.stepSize);
     const minQty = Number(lot?.minQty);
     const minNotional = Number(notional);
-    if (![tickSize, stepSize, minQty, minNotional].every((value) => Number.isFinite(value) && value > 0)) {
+    const maxQty = Number(lot?.maxQty);
+    if (![tickSize, stepSize, minQty, maxQty, minNotional].every((value) => Number.isFinite(value) && value > 0) || maxQty < minQty) {
       throw new Error(symbol + " has incomplete exchange order filters.");
     }
     result[symbol] = {
@@ -85,7 +86,7 @@ function parseContractInfo(exchangeInfo, symbols) {
       quoteAsset: item.quoteAsset,
       marginAsset: item.marginAsset,
       tickSize, stepSize, minQty,
-      maxQty: Number(lot?.maxQty),
+      maxQty,
       minNotional
     };
   }
