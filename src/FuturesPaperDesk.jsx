@@ -4,8 +4,11 @@ import {
   processFuturesPaperSnapshot, closeFuturesPaperPosition
 } from "./strategy/futuresPaperTrading.js";
 import "./FuturesPaperDesk.css";
+import { calculateIndicators } from "../server/indicators.js";
+import { evaluateMarket } from "./strategy/scanner.js";
 
 const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"];
+const TIMEFRAMES = ["5m", "15m", "1h", "4h"];
 const STORE_KEY = "ai-trading-futures-paper-v1";
 const API = "https://fapi.binance.com";
 
@@ -41,29 +44,47 @@ async function fetchFuturesMarkets() {
   const [exchangeInfo, ...rows] = await Promise.all([
     getJson("/fapi/v1/exchangeInfo"),
     ...SYMBOLS.map(async (symbol) => {
-      const [premium, depth, candles, fundingRows] = await Promise.all([
+      const [premium, depth, fundingRows, ...frameRows] = await Promise.all([
         getJson("/fapi/v1/premiumIndex?symbol=" + symbol),
         getJson("/fapi/v1/depth?symbol=" + symbol + "&limit=5"),
-        getJson("/fapi/v1/klines?symbol=" + symbol + "&interval=5m&limit=2"),
-        getJson("/fapi/v1/fundingRate?symbol=" + symbol + "&limit=1")
+        getJson("/fapi/v1/fundingRate?symbol=" + symbol + "&limit=1"),
+        ...TIMEFRAMES.map((interval) => getJson("/fapi/v1/klines?symbol=" + symbol + "&interval=" + interval + "&limit=160"))
       ]);
-      const bids = (depth.bids || []).map(([p, q]) => [Number(p), Number(q)]);
-      const asks = (depth.asks || []).map(([p, q]) => [Number(p), Number(q)]);
-      const bestBid = Math.max(...bids.map(([p]) => p));
-      const bestAsk = Math.min(...asks.map(([p]) => p));
-      const last = candles?.[candles.length - 2];
+      const now = Date.now();
+      const bids = (depth.bids || []).map(([p]) => Number(p));
+      const asks = (depth.asks || []).map(([p]) => Number(p));
+      const bestBid = Math.max(...bids);
+      const bestAsk = Math.min(...asks);
+      const frames = Object.fromEntries(TIMEFRAMES.map((interval, index) => {
+        const candles = (frameRows[index] || []).map((row) => ({
+          openTime: Number(row[0]), open: Number(row[1]), high: Number(row[2]),
+          low: Number(row[3]), close: Number(row[4]), volume: Number(row[5]),
+          closeTime: Number(row[6])
+        })).filter((candle) => Object.values(candle).every(Number.isFinite)
+          && candle.open > 0 && candle.high >= candle.low && candle.close > 0
+          && candle.closeTime < now);
+        if (candles.length < 55) throw new Error(symbol + " " + interval + " için yeterli kapanmış Futures mumu yok.");
+        return [interval, { indicators: calculateIndicators(candles), candles }];
+      }));
       const latestFunding = fundingRows?.[fundingRows.length - 1];
-      if (!(bestBid > 0 && bestAsk > bestBid) || !last || !latestFunding) throw new Error(symbol + " Futures verisi eksik.");
-      return {
+      const lastClosedCandle = frames["5m"].candles[frames["5m"].candles.length - 1];
+      const markPrice = Number(premium.markPrice);
+      if (!(bestBid > 0 && bestAsk > bestBid && markPrice > 0) || !latestFunding) {
+        throw new Error(symbol + " Futures verisi eksik veya geçersiz.");
+      }
+      const signalMarket = {
         symbol,
-        markPrice: Number(premium.markPrice),
+        timeframes: Object.fromEntries(TIMEFRAMES.map((tf) => [tf, frames[tf].indicators]))
+      };
+      const signal = evaluateMarket(signalMarket, { threshold: 65, allowShort: true });
+      return {
+        symbol, markPrice,
         fundingRate: Number(latestFunding.fundingRate),
         fundingTime: Number(latestFunding.fundingTime),
-        book: { bestBid, bestAsk, observedAt: Date.now() },
-        lastClosedCandle: {
-          open: Number(last[1]), high: Number(last[2]), low: Number(last[3]),
-          close: Number(last[4]), closeTime: Number(last[6])
-        },
+        book: { bestBid, bestAsk, observedAt: now },
+        lastClosedCandle,
+        timeframes: signalMarket.timeframes,
+        signal,
         exchangeFilters: null
       };
     })
@@ -89,13 +110,14 @@ export default function FuturesPaperDesk() {
   const [error, setError] = useState("");
   const [updatedAt, setUpdatedAt] = useState(null);
   const [notice, setNotice] = useState("");
+  const signals = useMemo(() => markets.map((item) => item.signal).filter(Boolean), [markets]);
 
   const refresh = useCallback(async () => {
     try {
       const nextMarkets = await fetchFuturesMarkets();
       const now = Date.now();
       setMarkets(nextMarkets);
-      setState((previous) => processFuturesPaperSnapshot(previous, nextMarkets, [], now));
+      setState((previous) => processFuturesPaperSnapshot(previous, nextMarkets, nextMarkets.map((item) => item.signal).filter(Boolean), now));
       setUpdatedAt(now);
       setError("");
     } catch (err) {
@@ -107,7 +129,7 @@ export default function FuturesPaperDesk() {
 
   useEffect(() => {
     refresh();
-    const timer = window.setInterval(refresh, 15000);
+    const timer = window.setInterval(refresh, 30000);
     return () => window.clearInterval(timer);
   }, [refresh]);
 
@@ -174,10 +196,12 @@ export default function FuturesPaperDesk() {
     </div>
     {loading && <div className="empty-state">Binance USDⓈ-M Futures verileri yükleniyor…</div>}
     {error && <div className="alert error-alert">{error}</div>}
+    <div className="paper-subheading"><strong>Otomatik strateji taraması</strong><span>4 varlık · 4 zaman dilimi · LONG / SHORT</span></div>
+    <div className="futures-signals">{signals.map((signal) => <div className="futures-signal-row" key={signal.symbol}><strong>{signal.symbol}</strong><span className={signal.decision === "LONG" ? "positive" : signal.decision === "SHORT" ? "negative" : "muted"}>{signal.decision}</span><span>Skor {signal.score}</span><span>{signal.status === "DATA_INCOMPLETE" ? "Veri eksik" : signal.decision === "WAIT" ? "Teyit bekleniyor" : "Araştırma sinyali"}</span></div>)}{!signals.length && <div className="empty-state">Strateji verileri yükleniyor…</div>}</div>
     <div className="futures-order-actions">
       <button className="primary-button futures-long" onClick={() => open("LONG")} disabled={!state.enabled || !market}>LONG sanal aç</button>
       <button className="primary-button futures-short" onClick={() => open("SHORT")} disabled={!state.enabled || !market}>SHORT sanal aç</button>
-      <span>Varsayılan plan: %1,5 stop · %1,5 TP1 · %3 TP2 · işlem başına %0,5 risk bütçesi</span>
+      <span>Manuel test: %1,5 stop · %1,5 TP1 · %3 TP2. Motor etkinse otomatik sinyaller de yalnızca sanal pozisyon açabilir.</span>
     </div>
     {notice && <div className="notice">{notice}</div>}
     <div className="paper-subheading"><strong>Açık Futures pozisyonları</strong><span>{state.positions.length} / {state.settings.maxOpenPositions}</span></div>
@@ -205,6 +229,6 @@ export default function FuturesPaperDesk() {
         <td>{trade.status === "OPEN" ? "Açık" : trade.exitReason || "Kapalı"}</td>
       </tr>)}</tbody>
     </table></div> : <div className="empty-state paper-empty">Henüz tamamlanmış işlem yok.</div>}
-    <div className="paper-safety-note">Likidasyon fiyatı bakım marjı varsayımıyla yapılan tahmindir; Binance'in sözleşme risk kademeleri ve gerçek likidasyon hesabıyla birebir aynı değildir. Mum içindeki stop ve hedef çakışmalarında simülatör önce stop varsayımını uygular. Bu panel şu aşamada kullanıcı tarafından tetiklenen sanal LONG/SHORT işlemlerini ve otomatik sanal çıkışları destekler; otomatik strateji sinyali ve Futures tarihsel backtest henüz bağlı değildir.</div>
+    <div className="paper-safety-note">Likidasyon fiyatı bakım marjı varsayımıyla yapılan tahmindir; Binance'in sözleşme risk kademeleri ve gerçek likidasyon hesabıyla birebir aynı değildir. Mum içindeki stop ve hedef çakışmalarında simülatör önce stop varsayımını uygular. Bu panel şu aşamada kullanıcı tarafından tetiklenen sanal LONG/SHORT işlemlerini ve otomatik sanal çıkışları destekler; strateji sinyalleri bağlanmıştır; Futures tarihsel backtest henüz bağlı değildir.</div>
   </section>;
 }
