@@ -129,6 +129,9 @@ test("pauses Futures paper automation when contract or mark candles have a gap",
   assert.equal(paused.enabled, false);
   assert.equal(paused.positions.length, 1);
   assert.ok(paused.events.some((event) => event.type === "DATA_GAP_PAUSE"));
+  const blocked = processFuturesPaperSnapshot({ ...paused, enabled: true }, [gapMarket], [longSignal()], gapTime + 15000);
+  assert.equal(blocked.enabled, false);
+  assert.equal(blocked.positions.length, 1);
 });
 
 test("pauses an open Futures paper position when mark-price candles are stale", () => {
