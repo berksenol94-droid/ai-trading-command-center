@@ -363,3 +363,49 @@ test("spot long-only mode never opens SHORT positions", () => {
   assert.equal(result.settings.maxLeverage, 1);
   assert.equal(result.settings.allowShort, false);
 });
+
+
+test("Spot backtest enforces cash-funded 1x exposure and reports the market mode", () => {
+  const candles = Array.from({ length: 12 }, (_, index) =>
+    candle(index, { high: 101, low: 99, close: 100, open: 100 })
+  );
+  const spotEvaluator = (market) => ({
+    symbol: market.symbol,
+    decision: "LONG",
+    score: 80,
+    reasons: ["spot cash test"],
+    tradePlan: { entry: 100, stop: 90, target1: 150, target2: 200 }
+  });
+  const result = runBacktest({
+    candlesBySymbol: { BTCUSDT: candles, ETHUSDT: candles },
+    startTime: candles[1].closeTime,
+    endTime: candles[11].closeTime,
+    settings: { marketType: "SPOT", startingBalance: 100, maxLeverage: 1, allowShort: false, maxOpenPositions: 2 },
+    evaluator: spotEvaluator
+  });
+  assert.equal(result.settings.marketType, "SPOT");
+  assert.equal(result.settings.maxLeverage, 1);
+  assert.equal(result.settings.allowShort, false);
+  assert.ok(result.trades.length > 0);
+  assert.ok(result.trades.every((trade) => trade.side === "LONG"));
+  assert.ok(result.trades.reduce((sum, trade) => sum + trade.notional, 0) <= 100.01);
+  assert.ok(result.metrics.endingBalance >= 0);
+});
+
+test("Spot backtest rejects leverage and short-enabled configurations", () => {
+  const candles = [candle(0), candle(1), candle(2)];
+  assert.throws(() => runBacktest({
+    candlesBySymbol: { BTCUSDT: candles },
+    startTime: candles[0].closeTime,
+    endTime: candles[2].closeTime,
+    settings: { marketType: "SPOT", maxLeverage: 2, allowShort: false },
+    evaluator: longEvaluator
+  }), /Spot backtest requires LONG-only and maxLeverage=1/);
+  assert.throws(() => runBacktest({
+    candlesBySymbol: { BTCUSDT: candles },
+    startTime: candles[0].closeTime,
+    endTime: candles[2].closeTime,
+    settings: { marketType: "SPOT", maxLeverage: 1, allowShort: true },
+    evaluator: longEvaluator
+  }), /Spot backtest requires LONG-only and maxLeverage=1/);
+});
