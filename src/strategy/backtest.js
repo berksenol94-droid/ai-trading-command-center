@@ -2,6 +2,7 @@ import { calculateIndicators } from "../../server/indicators.js";
 import { evaluateMarket } from "./scanner.js";
 import { getDerivativesContextAt } from "./derivativesIntelligence.js";
 import { classifyMarketRegime } from "./marketRegime.js";
+import { estimateIsolatedLiquidationPrice } from "./futuresRisk.js";
 
 export const BACKTEST_DEFAULTS = Object.freeze({
   startingBalance: 100,
@@ -193,10 +194,12 @@ export function runBacktest({
   endTime,
   settings: overrides = {},
   evaluator = evaluateMarket,
-  derivativesBySymbol = null
+  derivativesBySymbol = null,
+  markPriceCandlesBySymbol = null
 }) {
   const settings = { ...BACKTEST_DEFAULTS, ...overrides };
   const spotMode = settings.marketType === "SPOT";
+  const futuresMode = settings.marketType === "FUTURES";
   if (spotMode && (settings.allowShort !== false || settings.maxLeverage !== 1 || settings.positionSizingMode === "FIXED_PER_POSITION_LEVERAGE")) {
     throw new Error("Spot backtest requires LONG-only and maxLeverage=1.");
   }
@@ -218,10 +221,27 @@ export function runBacktest({
       pointers: { "5m": -1, "15m": -1, "1h": -1, "4h": -1 }
     }];
   }));
+  let markData = null;
+  if (futuresMode) {
+    if (!markPriceCandlesBySymbol || symbols.some((symbol) =>
+      !Array.isArray(markPriceCandlesBySymbol[symbol]) ||
+      markPriceCandlesBySymbol[symbol].some((candle) => candle?.source !== "BINANCE_USDM_MARK_PRICE")
+    )) {
+      throw new Error("Futures backtest requires validated Binance USD-M mark-price candles for every symbol.");
+    }
+    markData = Object.fromEntries(symbols.map((symbol) => {
+      const candles = normalizeCandles((markPriceCandlesBySymbol[symbol] || []).map((candle) => ({
+        ...candle, volume: 0
+      })));
+      return [symbol, { byClose: new Map(candles.map((candle) => [candle.closeTime, candle])) }];
+    }));
+  }
   const sharedTimes = [...data[symbols[0]]["5m"]]
     .map((candle) => candle.closeTime)
     .filter((time) => time >= startTime && time <= endTime)
-    .filter((time) => symbols.every((symbol) => data[symbol].byClose.has(time)));
+    .filter((time) => symbols.every((symbol) =>
+      data[symbol].byClose.has(time) && (!futuresMode || markData[symbol].byClose.has(time))
+    ));
   if (sharedTimes.length < 2) throw new Error("Seçilen aralıkta ortak ve eşleşen 5 dakikalık mum sayısı yetersiz.");
 
   let balance = settings.startingBalance;
@@ -261,7 +281,8 @@ export function runBacktest({
     const fill = closeFill(position.side, rawPrice, executionCostRate(settings));
     const direction = position.side === "LONG" ? 1 : -1;
     const gross = (fill - position.entry) * direction * qty;
-    const fee = Math.abs(fill * qty) * settings.feeRate;
+    const effectiveFeeRate = settings.feeRate + (reason === "LIQUIDATION" ? (settings.liquidationFeeRate ?? 0.005) : 0);
+    const fee = Math.abs(fill * qty) * effectiveFeeRate;
     const net = gross - fee;
     balance += spotMode ? fill * qty - fee : net;
     position.netPnl += net;
@@ -336,6 +357,16 @@ export function runBacktest({
     const notional = entryFill * qty;
     const entryFee = notional * settings.feeRate;
     if (notional > equity * settings.maxLeverage + 1e-8 || (spotMode ? notional + entryFee > balance : entryFee >= balance)) return;
+    const positionLeverage = Math.max(1, notional / equity);
+    const liquidationPrice = futuresMode ? estimateIsolatedLiquidationPrice({
+      side: signal.decision,
+      entryPrice: entryFill,
+      quantity: qty,
+      leverage: positionLeverage,
+      maintenanceMarginRate: settings.maintenanceMarginRate ?? 0.005,
+      liquidationFeeRate: settings.liquidationFeeRate ?? 0.005
+    }) : null;
+    if (futuresMode && (isLong ? plan.stop <= liquidationPrice : plan.stop >= liquidationPrice)) return;
 
     const id = symbol + "-" + now;
     balance -= spotMode ? notional + entryFee : entryFee;
@@ -346,6 +377,7 @@ export function runBacktest({
       id, symbol, side: signal.decision, status: "OPEN",
       openedAt: now, entryPrice: round(entryFill, 8), initialQty: round(qty, 10),
       notional: round(notional, 4), leverage: round(notional / equity, 3),
+      liquidationPrice: liquidationPrice === null ? null : round(liquidationPrice, 8),
       stop: round(plan.stop, 8), target1: round(plan.target1, 8), target2: round(plan.target2, 8),
       riskBudget: round(riskBudget, 4), entryFee: round(entryFee, 6),
       estimatedCashRisk: round(riskPerUnit * qty, 6),
@@ -368,6 +400,7 @@ export function runBacktest({
       id, tradeId: id, symbol, side: signal.decision, entry: entryFill,
       initialQty: qty, remainingQty: qty, stop: plan.stop, target1: plan.target1,
       target2: plan.target2, target1Done: false, netPnl: -entryFee,
+      liquidationPrice,
       openedAt: now, lastFundingTime: now, fundingPaid: 0
     });
   }
@@ -382,7 +415,10 @@ export function runBacktest({
       for (const symbol of symbols) delete pending[symbol];
     }
     const bars = Object.fromEntries(symbols.map((symbol) => [symbol, data[symbol].byClose.get(time)]));
-    lastMarks = Object.fromEntries(symbols.map((symbol) => [symbol, bars[symbol].open]));
+    const markBars = futuresMode
+      ? Object.fromEntries(symbols.map((symbol) => [symbol, markData[symbol].byClose.get(time)]))
+      : null;
+    lastMarks = Object.fromEntries(symbols.map((symbol) => [symbol, futuresMode ? markBars[symbol].open : bars[symbol].open]));
 
     // Signals from the previous closed candle are filled at this candle's open.
     for (const symbol of symbols) {
@@ -418,6 +454,20 @@ export function runBacktest({
     for (const position of [...positions]) {
       const candle = bars[position.symbol];
       const isLong = position.side === "LONG";
+      if (futuresMode) {
+        const markCandle = markBars[position.symbol];
+        const liquidationHit = isLong
+          ? markCandle.low <= position.liquidationPrice
+          : markCandle.high >= position.liquidationPrice;
+        if (liquidationHit) {
+          const gapThroughLiquidation = isLong
+            ? markCandle.open < position.liquidationPrice
+            : markCandle.open > position.liquidationPrice;
+          const liquidationFill = gapThroughLiquidation ? markCandle.open : position.liquidationPrice;
+          applyExit(position, position.remainingQty, liquidationFill, "LIQUIDATION", time);
+          continue;
+        }
+      }
       const stopHit = isLong ? candle.low <= position.stop : candle.high >= position.stop;
       const target1Hit = !position.target1Done && (isLong ? candle.high >= position.target1 : candle.low <= position.target1);
       const target2Hit = isLong ? candle.high >= position.target2 : candle.low <= position.target2;
@@ -443,7 +493,7 @@ export function runBacktest({
       }
     }
 
-    lastMarks = Object.fromEntries(symbols.map((symbol) => [symbol, bars[symbol].close]));
+    lastMarks = Object.fromEntries(symbols.map((symbol) => [symbol, futuresMode ? markBars[symbol].close : bars[symbol].close]));
     const equity = currentEquity(balance, positions, lastMarks, settings.feeRate, spotMode);
     peakEquity = Math.max(peakEquity, equity);
     if (peakEquity > 0) maxDrawdownPct = Math.max(maxDrawdownPct, ((peakEquity - equity) / peakEquity) * 100);
@@ -497,7 +547,9 @@ export function runBacktest({
   // Liquidate any remaining paper positions at the final observed close.
   const finalTime = sharedTimes[sharedTimes.length - 1];
   for (const position of [...positions]) {
-    const finalBar = data[position.symbol].byClose.get(finalTime);
+    const finalBar = futuresMode
+      ? markData[position.symbol].byClose.get(finalTime)
+      : data[position.symbol].byClose.get(finalTime);
     if (finalBar) applyExit(position, position.remainingQty, finalBar.close, "END_OF_TEST", finalTime);
   }
   const stats = summarise(
