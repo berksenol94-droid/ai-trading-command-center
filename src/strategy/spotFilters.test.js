@@ -53,4 +53,5 @@ test("rejects below-minimum notional, out-of-range and missing filters", () => {
 test("does not parse disabled or incomplete Spot symbols", () => {
   assert.equal(parseSpotSymbolFilters(info([], { status: "BREAK" })), null);
   assert.equal(parseSpotSymbolFilters(info([{ filterType: "LOT_SIZE", stepSize: "0", minQty: "0", maxQty: "0" }])), null);
+  assert.equal(parseSpotSymbolFilters(info([{ filterType: "LOT_SIZE", stepSize: "0.01", minQty: "0.01", maxQty: "10" }])), null);
 });
