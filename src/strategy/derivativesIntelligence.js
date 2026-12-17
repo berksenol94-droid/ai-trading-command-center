@@ -128,7 +128,8 @@ export const DERIVATIVE_FILTER_DEFAULTS = Object.freeze({
  * as a crowded-side proxy, then requires taker flow to agree with the technical setup.
  */
 export function evaluateMarketWithDerivatives(market, context, overrides = {}) {
-  const base = evaluateMarket(market);
+  // This module is an isolated derivatives-research evaluator; the production spot scanner remains LONG-only.
+  const base = evaluateMarket(market, { allowShort: true });
   if (base.decision === "WAIT") return { ...base, technicalDecision: base.decision, technicalScore: base.score, derivativesContext: context || null };
   if (!context?.available) {
     return {

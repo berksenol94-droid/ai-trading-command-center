@@ -1,13 +1,15 @@
 import { calculateIndicators } from "../../server/indicators.js";
 import { evaluateMarket } from "./scanner.js";
 import { getDerivativesContextAt } from "./derivativesIntelligence.js";
+import { classifyMarketRegime } from "./marketRegime.js";
 
 export const BACKTEST_DEFAULTS = Object.freeze({
   startingBalance: 100,
   riskPerTrade: 0.005,
   dailyLossLimit: 0.015,
-  maxLeverage: 20,
+  maxLeverage: 3,
   feeRate: 0.0004,
+  spreadRate: 0.0002,
   slippageRate: 0.0002,
   maxOpenPositions: 3,
   minNetRewardRisk: 2,
@@ -77,11 +79,21 @@ function marketIndicators(frames, symbol, candle) {
   };
 }
 
-function closeFill(side, rawPrice, slippageRate) {
-  return side === "LONG" ? rawPrice * (1 - slippageRate) : rawPrice * (1 + slippageRate);
+function executionCostRate(settings) {
+  return settings.slippageRate + settings.spreadRate / 2;
 }
 
-function currentEquity(balance, positions, marks, feeRate) {
+function closeFill(side, rawPrice, costRate) {
+  return side === "LONG" ? rawPrice * (1 - costRate) : rawPrice * (1 + costRate);
+}
+
+function currentEquity(balance, positions, marks, feeRate, spotMode = false) {
+  if (spotMode) {
+    return balance + positions.reduce((sum, position) => {
+      const price = marks[position.symbol] ?? position.entry;
+      return sum + price * position.remainingQty - Math.abs(price * position.remainingQty) * feeRate;
+    }, 0);
+  }
   const unrealized = positions.reduce((sum, position) => {
     const price = marks[position.symbol] ?? position.entry;
     const direction = position.side === "LONG" ? 1 : -1;
@@ -92,7 +104,7 @@ function currentEquity(balance, positions, marks, feeRate) {
   return balance + unrealized;
 }
 
-function summarise(trades, startingBalance, endingBalance, maxDrawdownPct, fees, slippage, perSymbol) {
+function summarise(trades, startingBalance, endingBalance, maxDrawdownPct, fees, spread, slippage, fundingPayments, perSymbol) {
   const closed = trades.filter((trade) => trade.status === "CLOSED");
   const wins = closed.filter((trade) => trade.netPnl > 0);
   const losses = closed.filter((trade) => trade.netPnl < 0);
@@ -115,6 +127,12 @@ function summarise(trades, startingBalance, endingBalance, maxDrawdownPct, fees,
       averageLoss: itemLosses.length ? round(-lossTotal / itemLosses.length, 4) : 0
     };
   };
+  const byRegime = Object.fromEntries(["UPTREND", "DOWNTREND", "RANGE", "HIGH_VOLATILITY", "UNKNOWN"].map((regime) => [
+    regime, breakdown(closed.filter((trade) => trade.marketRegime === regime))
+  ]));
+  const byRegimeAndSide = Object.fromEntries(["UPTREND", "DOWNTREND", "RANGE", "HIGH_VOLATILITY", "UNKNOWN"].map((regime) => [
+    regime, Object.fromEntries(["LONG", "SHORT"].map((side) => [side, breakdown(closed.filter((trade) => trade.marketRegime === regime && trade.side === side))]))
+  ]));
   const bySide = Object.fromEntries(["LONG", "SHORT"].map((side) => [
     side, breakdown(closed.filter((trade) => trade.side === side))
   ]));
@@ -152,10 +170,14 @@ function summarise(trades, startingBalance, endingBalance, maxDrawdownPct, fees,
     averageDurationMinutes,
     maxConsecutiveLosses: maxLossStreak,
     bySide,
+    byRegime,
+    byRegimeAndSide,
     byExitReason,
     byScoreBand,
     estimatedFees: round(fees, 4),
+    estimatedSpread: round(spread, 4),
     estimatedSlippage: round(slippage, 4),
+    estimatedFundingPayments: round(fundingPayments, 4),
     perSymbol
   };
 }
@@ -174,9 +196,13 @@ export function runBacktest({
   derivativesBySymbol = null
 }) {
   const settings = { ...BACKTEST_DEFAULTS, ...overrides };
+  const spotMode = settings.marketType === "SPOT";
+  if (spotMode && (settings.allowShort !== false || settings.maxLeverage !== 1 || settings.positionSizingMode === "FIXED_PER_POSITION_LEVERAGE")) {
+    throw new Error("Spot backtest requires LONG-only and maxLeverage=1.");
+  }
   if (!(settings.startingBalance > 0) || !(settings.riskPerTrade > 0) ||
       !(settings.maxLeverage > 0) || !(settings.feeRate >= 0) ||
-      !(settings.slippageRate >= 0)) {
+      !(settings.spreadRate >= 0) || !(settings.slippageRate >= 0)) {
     throw new Error("Backtest risk settings geçersiz.");
   }
   const symbols = Object.keys(candlesBySymbol || {});
@@ -204,7 +230,9 @@ export function runBacktest({
   let peakEquity = settings.startingBalance;
   let maxDrawdownPct = 0;
   let totalFees = 0;
+  let totalSpread = 0;
   let totalSlippage = 0;
+  let totalFundingPayments = 0;
   let dailyLocked = false;
   let positions = [];
   const trades = [];
@@ -213,25 +241,34 @@ export function runBacktest({
   const signalDiagnostics = {
     evaluatedCandles: 0,
     technicalCandidates: 0,
+    technicalLongCandidates: 0,
+    technicalShortCandidates: 0,
+    finalLongSignals: 0,
+    finalShortSignals: 0,
+    longFilteredByDerivatives: 0,
+    shortFilteredByDerivatives: 0,
     derivativesConfirmed: 0,
     derivativesFiltered: 0,
     derivativesDataIncomplete: 0,
+    dataIncompleteWaits: 0,
     otherWaits: 0
   };
   let lastMarks = {};
 
   function applyExit(position, qty, rawPrice, reason, candleTime) {
     if (!(qty > 0)) return;
-    const fill = closeFill(position.side, rawPrice, settings.slippageRate);
+    const spreadRate = settings.spreadRate / 2;
+    const fill = closeFill(position.side, rawPrice, executionCostRate(settings));
     const direction = position.side === "LONG" ? 1 : -1;
     const gross = (fill - position.entry) * direction * qty;
     const fee = Math.abs(fill * qty) * settings.feeRate;
     const net = gross - fee;
-    balance += net;
+    balance += spotMode ? fill * qty - fee : net;
     position.netPnl += net;
     position.remainingQty = Math.max(0, position.remainingQty - qty);
     totalFees += fee;
-    totalSlippage += Math.abs(fill - rawPrice) * qty;
+    totalSpread += Math.abs(rawPrice * spreadRate) * qty;
+    totalSlippage += Math.abs(rawPrice * settings.slippageRate) * qty;
     position.lastExitPrice = fill;
     if (position.remainingQty <= 1e-10) {
       const trade = trades.find((item) => item.id === position.tradeId);
@@ -253,20 +290,22 @@ export function runBacktest({
   function tryOpen(symbol, bar, signal, now) {
     const plan = signal?.tradePlan;
     if (!plan || !["LONG", "SHORT"].includes(signal.decision)) return;
+    if (signal.decision === "SHORT" && settings.allowShort === false) return;
     if (positions.some((position) => position.symbol === symbol) || positions.length >= settings.maxOpenPositions) return;
-    const equity = currentEquity(balance, positions, lastMarks, settings.feeRate);
+    const equity = currentEquity(balance, positions, lastMarks, settings.feeRate, spotMode);
     const riskBudget = equity * settings.riskPerTrade;
     if (!(riskBudget > 0) || !finite(riskBudget)) return;
     const isLong = signal.decision === "LONG";
+    const costRate = executionCostRate(settings);
     const entryFill = isLong
-      ? bar.open * (1 + settings.slippageRate)
-      : bar.open * (1 - settings.slippageRate);
+      ? bar.open * (1 + costRate)
+      : bar.open * (1 - costRate);
     const stopFillEstimate = isLong
-      ? plan.stop * (1 - settings.slippageRate)
-      : plan.stop * (1 + settings.slippageRate);
+      ? plan.stop * (1 - costRate)
+      : plan.stop * (1 + costRate);
     const target2FillEstimate = isLong
-      ? plan.target2 * (1 - settings.slippageRate)
-      : plan.target2 * (1 + settings.slippageRate);
+      ? plan.target2 * (1 - costRate)
+      : plan.target2 * (1 + costRate);
     const stopIsOnCorrectSide = isLong
       ? plan.stop < entryFill && plan.target2 > entryFill
       : plan.stop > entryFill && plan.target2 < entryFill;
@@ -285,7 +324,9 @@ export function runBacktest({
     // In fixed-leverage comparison mode, each position targets equity × targetLeverage.
     // The cap is applied per position; up to maxOpenPositions may be open concurrently.
     const portfolioExposureCap = equity * settings.maxLeverage * (fixedLeverageMode ? settings.maxOpenPositions : 1);
-    const availableNotional = Math.max(0, portfolioExposureCap - usedNotional);
+    const availableNotional = spotMode
+      ? Math.max(0, Math.min(equity - usedNotional, balance))
+      : Math.max(0, portfolioExposureCap - usedNotional);
     const riskQty = riskBudget / riskPerUnit;
     const desiredNotional = fixedLeverageMode
       ? equity * settings.targetLeverage
@@ -294,12 +335,13 @@ export function runBacktest({
     if (!(qty > 0) || !finite(qty)) return;
     const notional = entryFill * qty;
     const entryFee = notional * settings.feeRate;
-    if (notional > equity * settings.maxLeverage + 1e-8 || entryFee >= balance) return;
+    if (notional > equity * settings.maxLeverage + 1e-8 || (spotMode ? notional + entryFee > balance : entryFee >= balance)) return;
 
     const id = symbol + "-" + now;
-    balance -= entryFee;
+    balance -= spotMode ? notional + entryFee : entryFee;
     totalFees += entryFee;
-    totalSlippage += Math.abs(entryFill - bar.open) * qty;
+    totalSpread += Math.abs(bar.open * (settings.spreadRate / 2)) * qty;
+    totalSlippage += Math.abs(bar.open * settings.slippageRate) * qty;
     const trade = {
       id, symbol, side: signal.decision, status: "OPEN",
       openedAt: now, entryPrice: round(entryFill, 8), initialQty: round(qty, 10),
@@ -310,6 +352,8 @@ export function runBacktest({
       estimatedRiskPctOfEquity: round((riskPerUnit * qty / equity) * 100, 3),
       sizingMode: fixedLeverageMode ? "FIXED_PER_POSITION_LEVERAGE" : "RISK_BUDGET",
       netRewardRisk: round(netRR, 3), signalScore: finite(signal.score) ? signal.score : null,
+       marketRegime: signal.marketRegime?.regime || "UNKNOWN",
+       marketRegimeAtrPct1h: finite(signal.marketRegime?.atrPct1h) ? round(signal.marketRegime.atrPct1h, 4) : null,
       signalReasons: Array.isArray(signal.reasons) ? signal.reasons.slice(0, 8) : [],
       derivativesContext: signal.derivativesContext ? {
         oiChangePct6h: signal.derivativesContext.oiChangePct6h,
@@ -323,7 +367,8 @@ export function runBacktest({
     positions.push({
       id, tradeId: id, symbol, side: signal.decision, entry: entryFill,
       initialQty: qty, remainingQty: qty, stop: plan.stop, target1: plan.target1,
-      target2: plan.target2, target1Done: false, netPnl: -entryFee
+      target2: plan.target2, target1Done: false, netPnl: -entryFee,
+      openedAt: now, lastFundingTime: now, fundingPaid: 0
     });
   }
 
@@ -332,7 +377,7 @@ export function runBacktest({
     const date = new Date(time).toISOString().slice(0, 10);
     if (date !== currentDay) {
       currentDay = date;
-      dayStartEquity = currentEquity(balance, positions, lastMarks, settings.feeRate);
+      dayStartEquity = currentEquity(balance, positions, lastMarks, settings.feeRate, spotMode);
       dailyLocked = false;
       for (const symbol of symbols) delete pending[symbol];
     }
@@ -343,6 +388,29 @@ export function runBacktest({
     for (const symbol of symbols) {
       if (pending[symbol] && !dailyLocked) tryOpen(symbol, bars[symbol], pending[symbol], time - FIVE_MINUTES + 1);
       delete pending[symbol];
+    }
+
+    // Apply each historical funding settlement once while the position is open.
+    // Funding events inside a 5m candle are booked before that candle's OHLC exit
+    // check because intrabar ordering cannot be reconstructed from OHLC data.
+    for (const position of [...positions]) {
+      const fundingRows = spotMode ? [] : (derivativesBySymbol?.[position.symbol]?.funding || []);
+      for (const funding of fundingRows) {
+        const fundingTime = Number(funding?.fundingTime);
+        const fundingRate = Number(funding?.fundingRate);
+        if (!finite(fundingTime) || !finite(fundingRate) || fundingTime <= position.lastFundingTime || fundingTime > time) continue;
+        const markPrice = Number(funding?.markPrice);
+        const settlementPrice = finite(markPrice) && markPrice > 0 ? markPrice : bars[position.symbol].close;
+        const direction = position.side === "LONG" ? 1 : -1;
+        const payment = direction * fundingRate * settlementPrice * position.remainingQty;
+        balance -= payment;
+        position.netPnl -= payment;
+        position.fundingPaid += payment;
+        totalFundingPayments += payment;
+        position.lastFundingTime = fundingTime;
+        const trade = trades.find((item) => item.id === position.tradeId);
+        if (trade) trade.fundingPaid = round((trade.fundingPaid || 0) + payment, 8);
+      }
     }
 
     // Evaluate every open position against the full current candle. If stop and target
@@ -376,7 +444,7 @@ export function runBacktest({
     }
 
     lastMarks = Object.fromEntries(symbols.map((symbol) => [symbol, bars[symbol].close]));
-    const equity = currentEquity(balance, positions, lastMarks, settings.feeRate);
+    const equity = currentEquity(balance, positions, lastMarks, settings.feeRate, spotMode);
     peakEquity = Math.max(peakEquity, equity);
     if (peakEquity > 0) maxDrawdownPct = Math.max(maxDrawdownPct, ((peakEquity - equity) / peakEquity) * 100);
     if (equity <= dayStartEquity * (1 - settings.dailyLossLimit)) dailyLocked = true;
@@ -402,11 +470,25 @@ export function runBacktest({
         ? getDerivativesContextAt(derivativesBySymbol[symbol], time)
         : null;
       const signal = evaluator(market, derivatives);
+       signal.marketRegime = classifyMarketRegime(market);
       signalDiagnostics.evaluatedCandles += 1;
-      if (["LONG", "SHORT"].includes(signal?.technicalDecision ?? signal?.decision)) signalDiagnostics.technicalCandidates += 1;
+      const technicalDecision = signal?.technicalDecision ?? signal?.decision;
+      if (technicalDecision === "LONG") {
+        signalDiagnostics.technicalCandidates += 1;
+        signalDiagnostics.technicalLongCandidates += 1;
+      } else if (technicalDecision === "SHORT") {
+        signalDiagnostics.technicalCandidates += 1;
+        signalDiagnostics.technicalShortCandidates += 1;
+      }
+      if (signal?.decision === "LONG") signalDiagnostics.finalLongSignals += 1;
+      else if (signal?.decision === "SHORT") signalDiagnostics.finalShortSignals += 1;
       if (signal?.status === "DERIVATIVES_CONFIRMED_PAPER_SIGNAL") signalDiagnostics.derivativesConfirmed += 1;
-      else if (signal?.status === "DERIVATIVES_FILTERED") signalDiagnostics.derivativesFiltered += 1;
-      else if (signal?.status === "DERIVATIVES_DATA_INCOMPLETE") signalDiagnostics.derivativesDataIncomplete += 1;
+      else if (signal?.status === "DERIVATIVES_FILTERED") {
+        signalDiagnostics.derivativesFiltered += 1;
+        if (technicalDecision === "LONG") signalDiagnostics.longFilteredByDerivatives += 1;
+        if (technicalDecision === "SHORT") signalDiagnostics.shortFilteredByDerivatives += 1;
+      } else if (signal?.status === "DERIVATIVES_DATA_INCOMPLETE") signalDiagnostics.derivativesDataIncomplete += 1;
+      else if (signal?.status === "DATA_INCOMPLETE") signalDiagnostics.dataIncompleteWaits += 1;
       else if (signal?.decision === "WAIT") signalDiagnostics.otherWaits += 1;
       if (["LONG", "SHORT"].includes(signal?.decision) && signal.tradePlan) pending[symbol] = signal;
     }
@@ -419,7 +501,7 @@ export function runBacktest({
     if (finalBar) applyExit(position, position.remainingQty, finalBar.close, "END_OF_TEST", finalTime);
   }
   const stats = summarise(
-    trades, settings.startingBalance, balance, maxDrawdownPct, totalFees, totalSlippage,
+    trades, settings.startingBalance, balance, maxDrawdownPct, totalFees, totalSpread, totalSlippage, totalFundingPayments,
     Object.fromEntries(Object.entries(perSymbol).map(([symbol, item]) => [symbol, {
       ...item,
       netPnl: round(item.netPnl, 4),
@@ -431,13 +513,16 @@ export function runBacktest({
     strategyVersion: "0.1.0",
     period: { start: sharedTimes[0], end: finalTime, candlesPerSymbol: sharedTimes.length },
     settings: {
+      marketType: spotMode ? "SPOT" : "DERIVATIVES_RESEARCH",
       startingBalance: settings.startingBalance,
       riskPerTrade: settings.riskPerTrade,
       dailyLossLimit: settings.dailyLossLimit,
       maxLeverage: settings.maxLeverage,
+      allowShort: settings.allowShort,
       positionSizingMode: settings.positionSizingMode || "RISK_BUDGET",
       targetLeverage: settings.targetLeverage || null,
       feeRate: settings.feeRate,
+      spreadRate: settings.spreadRate,
       slippageRate: settings.slippageRate,
       minNetRewardRisk: settings.minNetRewardRisk
     },

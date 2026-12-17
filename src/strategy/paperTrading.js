@@ -1,8 +1,10 @@
+import { normalizeSpotQuantity } from "./spotFilters.js";
 export const PAPER_DEFAULTS = Object.freeze({
   startingBalance: 100,
   riskPerTrade: 0.005,
   dailyLossLimit: 0.015,
-  maxLeverage: 20,
+  maxLeverage: 1,
+  allowShort: false,
   feeRate: 0.0004,
   slippageRate: 0.0002,
   maxDataAgeMs: 10 * 60 * 1000,
@@ -36,20 +38,26 @@ export function createPaperState(overrides = {}) {
 }
 
 export function getPaperMetrics(state, prices = {}) {
-  const unrealized = state.positions.reduce((sum, position) => {
+  const positionValues = state.positions.reduce((totals, position) => {
     const price = Number(prices[position.symbol] ?? position.lastPrice ?? position.entry);
     const direction = position.side === "LONG" ? 1 : -1;
-    const gross = (price - position.entry) * direction * position.remainingQty;
+    const marketValue = position.side === "LONG" ? price * position.remainingQty : (price - position.entry) * direction * position.remainingQty;
+    const grossPnl = (price - position.entry) * direction * position.remainingQty;
     const exitFee = Math.abs(price * position.remainingQty) * state.settings.feeRate;
-    return sum + gross - exitFee;
+    totals.marketValue += marketValue;
+    totals.unrealizedPnl += grossPnl - exitFee;
+    return totals;
+  }, { marketValue: 0, unrealizedPnl: 0 });
+  const equity = state.balance + positionValues.marketValue - state.positions.reduce((sum, position) => {
+    const price = Number(prices[position.symbol] ?? position.lastPrice ?? position.entry);
+    return sum + Math.abs(price * position.remainingQty) * state.settings.feeRate;
   }, 0);
-  const equity = state.balance + unrealized;
   const peak = Math.max(state.peakEquity || state.initialBalance, equity);
   return {
     balance: round(state.balance, 4),
     equity: round(equity, 4),
-    unrealizedPnl: round(unrealized, 4),
-    realizedPnl: round(state.balance - state.initialBalance, 4),
+    unrealizedPnl: round(positionValues.unrealizedPnl, 4),
+    realizedPnl: round(state.trades.filter((trade) => trade.status === "CLOSED").reduce((sum, trade) => sum + Number(trade.netPnl || 0), 0), 4),
     returnPct: round(((equity / state.initialBalance) - 1) * 100, 3),
     drawdownPct: round(peak > 0 ? ((peak - equity) / peak) * 100 : 0, 3),
     winRate: state.trades.length
@@ -68,7 +76,13 @@ function recordEvent(state, type, message, details = {}) {
 function cryptoId() {
   return globalThis.crypto?.randomUUID?.() || "paper-" + Date.now() + "-" + Math.random().toString(36).slice(2, 9);
 }
-function getPrice(market) { return Number(market?.price); }
+function getPrice(market, now = Date.now(), maxAgeMs = PAPER_DEFAULTS.maxDataAgeMs) {
+  const book = market?.binanceBook;
+  if (!book || !Number.isFinite(book.bestBid) || !Number.isFinite(book.bestAsk)
+    || !(book.bestBid > 0) || !(book.bestAsk > book.bestBid)
+    || !Number.isFinite(book.observedAt) || now - book.observedAt < 0 || now - book.observedAt > maxAgeMs) return null;
+  return Number(book.bestAsk);
+}
 function getLastCandle(market) {
   const candles = market?.candles || [];
   return candles.length ? candles[candles.length - 1] : null;
@@ -82,7 +96,7 @@ function exitPosition(state, position, price, reason, candleTime) {
   const gross = (adversePrice - position.entry) * (position.side === "LONG" ? 1 : -1) * qty;
   const fee = Math.abs(adversePrice * qty) * state.settings.feeRate;
   const net = gross - fee;
-  state.balance += net;
+  state.balance += position.side === "LONG" ? adversePrice * qty - fee : net;
   position.netPnl += net;
   position.remainingQty = 0;
   position.lastPrice = price;
@@ -98,42 +112,47 @@ function exitPosition(state, position, price, reason, candleTime) {
   state.positions = state.positions.filter((item) => item.id !== position.id);
   state.lastExitBySymbol = { ...(state.lastExitBySymbol || {}), [position.symbol]: candleTime };
   recordEvent(state, "EXIT", position.symbol + " " + reason, { symbol: position.symbol, price: round(adversePrice, 8), netPnl: round(net, 6), candleTime });
-  recordEvent(state, "RESCAN", position.symbol + " işlemi tamamlandı; yeni LONG/SHORT giriş bölgesi aranıyor.", { symbol: position.symbol, previousSide: position.side, exitReason: reason, referencePrice: round(adversePrice, 8), candleTime });
+  recordEvent(state, "RESCAN", position.symbol + " işlemi tamamlandı; yeni Spot LONG giriş bölgesi aranıyor.", { symbol: position.symbol, previousSide: position.side, exitReason: reason, referencePrice: round(adversePrice, 8), candleTime });
 }
 
 function updateOpenPosition(state, position, market) {
-  const candle = getLastCandle(market);
-  if (!candle || !Number.isFinite(candle.closeTime) || candle.closeTime <= position.lastCandleTime) return;
-  position.lastCandleTime = candle.closeTime;
-  position.lastPrice = candle.close;
-  const long = position.side === "LONG";
-  const stopHit = long ? candle.low <= position.stop : candle.high >= position.stop;
-  const target1Hit = !position.target1Done && (long ? candle.high >= position.target1 : candle.low <= position.target1);
-  const target2Hit = long ? candle.high >= position.target2 : candle.low <= position.target2;
-
-  // Conservative candle rule: if stop and any target are touched in one candle, assume stop first.
-  if (stopHit) {
-    exitPosition(state, position, position.stop, position.target1Done ? "BREAKEVEN_OR_TRAILING_STOP" : "STOP_LOSS", candle.closeTime);
-    return;
-  }
-  if (target2Hit) {
+  // Process every unseen closed candle in chronological order. Looking only at the
+  // latest candle can skip stop/target events when refreshes are delayed.
+  const candles = (market?.candles || [])
+    .filter((candle) => Number.isFinite(candle?.closeTime) && candle.closeTime > position.lastCandleTime)
+    .sort((a, b) => a.closeTime - b.closeTime);
+  for (const candle of candles) {
+    if (!state.positions.some((item) => item.id === position.id)) return;
+    if (![candle.open, candle.high, candle.low, candle.close].every(Number.isFinite)
+      || candle.low > candle.high || candle.close <= 0) continue;
+    position.lastCandleTime = candle.closeTime;
+    position.lastPrice = candle.close;
+    const long = position.side === "LONG";
+    const stopHit = long ? candle.low <= position.stop : candle.high >= position.stop;
+    const target1Hit = !position.target1Done && (long ? candle.high >= position.target1 : candle.low <= position.target1);
+    const target2Hit = long ? candle.high >= position.target2 : candle.low <= position.target2;
+    // Conservative candle rule: if stop and any target are touched in one candle, assume stop first.
+    if (stopHit) {
+      exitPosition(state, position, position.stop, position.target1Done ? "BREAKEVEN_OR_TRAILING_STOP" : "STOP_LOSS", candle.closeTime);
+      return;
+    }
+    if (target2Hit) {
+      if (target1Hit && !position.target1Done) {
+        const partialQty = Math.min(position.remainingQty, position.initialQty * 0.5);
+        exitPartial(state, position, partialQty, position.target1, "TAKE_PROFIT_1");
+      }
+      exitPosition(state, position, position.target2, "TAKE_PROFIT_2", candle.closeTime);
+      return;
+    }
     if (target1Hit && !position.target1Done) {
       const partialQty = Math.min(position.remainingQty, position.initialQty * 0.5);
-      const partial = { ...position, remainingQty: partialQty };
       exitPartial(state, position, partialQty, position.target1, "TAKE_PROFIT_1");
+      position.target1Done = true;
+      position.stop = position.entry;
+      recordEvent(state, "PROTECT", position.symbol + " TP1 alındı; stop giriş seviyesine taşındı.", { symbol: position.symbol });
     }
-    exitPosition(state, position, position.target2, "TAKE_PROFIT_2", candle.closeTime);
-    return;
-  }
-  if (target1Hit && !position.target1Done) {
-    const partialQty = Math.min(position.remainingQty, position.initialQty * 0.5);
-    exitPartial(state, position, partialQty, position.target1, "TAKE_PROFIT_1");
-    position.target1Done = true;
-    position.stop = position.entry;
-    recordEvent(state, "PROTECT", position.symbol + " TP1 alındı; stop giriş seviyesine taşındı.", { symbol: position.symbol });
   }
 }
-
 function exitPartial(state, position, qty, price, reason) {
   const fill = position.side === "LONG"
     ? price * (1 - state.settings.slippageRate)
@@ -141,7 +160,7 @@ function exitPartial(state, position, qty, price, reason) {
   const gross = (fill - position.entry) * (position.side === "LONG" ? 1 : -1) * qty;
   const fee = Math.abs(fill * qty) * state.settings.feeRate;
   const net = gross - fee;
-  state.balance += net;
+  state.balance += position.side === "LONG" ? fill * qty - fee : net;
   position.netPnl += net;
   position.remainingQty = round(position.remainingQty - qty, 10);
   position.target1Done = true;
@@ -155,8 +174,9 @@ function exitPartial(state, position, qty, price, reason) {
 
 function openPosition(state, market, signal, now) {
   const plan = signal.tradePlan;
-  const entryPrice = getPrice(market);
+  const entryPrice = getPrice(market, now, state.settings.maxDataAgeMs);
   const side = signal.decision;
+  if (side !== "LONG") return;
   const stopDistance = Math.abs(entryPrice - plan.stop);
   const isLong = side === "LONG";
   const validLevels = isLong
@@ -188,10 +208,13 @@ function openPosition(state, market, signal, now) {
 
   const usedNotional = state.positions.reduce((sum, position) =>
     sum + position.remainingQty * Number(position.lastPrice || position.entry), 0);
-  const availableNotional = Math.max(0, metrics.equity * state.settings.maxLeverage - usedNotional);
-  const maxQty = availableNotional / entryFill;
-  const qty = Math.min(riskQty, maxQty);
-  if (!Number.isFinite(qty) || qty <= 0) return;
+  const availableNotional = Math.max(0, Math.min(metrics.equity * state.settings.maxLeverage - usedNotional, state.balance));
+  const maxQtyByExposure = availableNotional / entryFill;
+  const maxQtyByCash = state.balance / (entryFill * (1 + state.settings.feeRate));
+  const rawQty = Math.min(riskQty, maxQtyByExposure, maxQtyByCash);
+  const normalized = normalizeSpotQuantity(rawQty, entryFill, market.exchangeFilters);
+  if (!normalized.valid) return;
+  const qty = normalized.quantity;
 
   const notional = entryFill * qty;
   const entryFee = notional * state.settings.feeRate;
@@ -206,10 +229,11 @@ function openPosition(state, market, signal, now) {
     stop: round(plan.stop, 8), target1: round(plan.target1, 8), target2: round(plan.target2, 8),
     riskBudget: round(riskBudget, 4), entryFee: round(entryFee, 6), netRewardRisk: round(netRewardRisk, 3),
     netPnl: round(-entryFee, 6), partialExits: [], strategyVersion: signal.strategyVersion,
+    exchangeFilterSource: market.exchangeFilters.source || "BINANCE_SPOT_EXCHANGE_INFO",
     signalScore: Number.isFinite(signal.score) ? signal.score : null,
     signalReasons: Array.isArray(signal.reasons) ? signal.reasons.slice(0, 8) : []
   };
-  state.balance -= entryFee;
+  state.balance -= notional + entryFee;
   state.positions.push({
     id, tradeId: id, symbol: market.symbol, side,
     entry: entryFill, initialQty: qty, remainingQty: qty,
@@ -225,6 +249,8 @@ function openPosition(state, market, signal, now) {
 export function processPaperSnapshot(previousState, markets, signals, now = Date.now()) {
   const state = structuredClone(previousState);
   state.settings.maxOpenPositions = Math.min(2, Math.max(1, Number(state.settings.maxOpenPositions) || 2));
+  state.settings.maxLeverage = 1;
+  state.settings.allowShort = false;
   const today = dayKey(now);
   if (state.day !== today) {
     state.day = today;
@@ -251,7 +277,7 @@ export function processPaperSnapshot(previousState, markets, signals, now = Date
     if (!dailyLocked && state.positions.length < state.settings.maxOpenPositions) {
       // Rank fresh candidates before allocating the two available slots.
       const candidates = signals
-        .filter((signal) => ["LONG", "SHORT"].includes(signal.decision) && signal.tradePlan)
+        .filter((signal) => signal.decision === "LONG" && signal.tradePlan)
         .filter((signal) => !state.positions.some((position) => position.symbol === signal.symbol))
         .map((signal) => {
           const market = marketBySymbol[signal.symbol];

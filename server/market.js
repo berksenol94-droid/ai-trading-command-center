@@ -1,19 +1,34 @@
 import { calculateIndicators } from "./indicators.js";
 
-const BASE_URL = "https://fapi.binance.com";
+// Both hosts serve unauthenticated Spot public market data. Try the dedicated
+// market-data host first, then the standard Spot REST host for regional outages.
+export const MARKET_DATA_HOSTS = Object.freeze([
+  "https://data-api.binance.vision",
+  "https://api.binance.com"
+]);
 export const MARKET_SYMBOLS = Object.freeze(["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"]);
 const SYMBOLS = MARKET_SYMBOLS;
 const TIMEFRAMES = ["5m", "15m", "1h", "4h"];
 const cache = { value: null, expiresAt: 0, pending: null };
 
+export async function fetchPublicMarketJson(path, params = {}, fetchImpl = fetch) {
+  const failures = [];
+  for (const host of MARKET_DATA_HOSTS) {
+    const url = new URL(path, host);
+    for (const [key, value] of Object.entries(params)) url.searchParams.set(key, String(value));
+    try {
+      const response = await fetchImpl(url, { method: "GET", signal: AbortSignal.timeout(10000) });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      return await response.json();
+    } catch (error) {
+      failures.push(host + ": " + (error?.message || "request failed"));
+    }
+  }
+  throw new Error("Binance public market data unavailable (" + failures.join("; ") + ")");
+}
+
 async function fetchCandles(symbol, interval) {
-  const url = new URL("/fapi/v1/klines", BASE_URL);
-  url.searchParams.set("symbol", symbol);
-  url.searchParams.set("interval", interval);
-  url.searchParams.set("limit", "160");
-  const response = await fetch(url, { signal: AbortSignal.timeout(10000) });
-  if (!response.ok) throw new Error("Binance market data returned HTTP " + response.status);
-  const rows = await response.json();
+  const rows = await fetchPublicMarketJson("/api/v3/klines", { symbol, interval, limit: 160 });
   if (!Array.isArray(rows)) throw new Error("Unexpected candle response");
   const now = Date.now();
   return rows.map((row) => ({
@@ -68,7 +83,7 @@ async function buildSnapshot() {
     };
   });
   return {
-    source: "Binance USDⓈ-M public market data (closed candles)",
+    source: "Binance Spot public market data (closed candles)",
     fetchedAt: new Date().toISOString(),
     symbols: markets,
     safety: { mode: "PAPER_ONLY", privateAccountData: false, realOrdersEnabled: false }

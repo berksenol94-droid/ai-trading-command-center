@@ -1,0 +1,52 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createPaperSession, isValidPaperSession, getPaperSessionCookie, createPaperStore } from "./paperStore.js";
+
+test("paper session is signed, expires and rejects tampering", () => {
+  const now = 1_800_000_000_000;
+  const session = createPaperSession("paper-secret", now);
+  assert.equal(isValidPaperSession(session.value, "paper-secret", now), true);
+  assert.equal(isValidPaperSession(session.value, "wrong-secret", now), false);
+  assert.equal(isValidPaperSession(session.value + "x", "paper-secret", now), false);
+  assert.equal(isValidPaperSession(session.value, "paper-secret", now + 8 * 60 * 60 * 1000), false);
+  assert.equal(session.maxAge, 8 * 60 * 60);
+});
+
+test("paper session cookie parser respects production cookie name", () => {
+  const value = "1800000900.signature";
+  assert.equal(getPaperSessionCookie("paper_session=" + encodeURIComponent(value), false), value);
+  assert.equal(getPaperSessionCookie("paper_session=" + encodeURIComponent(value), true), "");
+  assert.equal(getPaperSessionCookie("__Secure-paper_session=" + encodeURIComponent(value), true), value);
+});
+
+test("paper store initializes schema once and persists only PAPER_ONLY state", async () => {
+  const calls = [];
+  const db = { async query(sql, params) {
+    calls.push({ sql, params });
+    if (sql.startsWith("INSERT INTO paper_state")) return { rows: [{ state: JSON.parse(params[0]), updated_at: "now" }], rowCount: 1 };
+    if (sql.startsWith("SELECT state")) return { rows: [{ state: { mode: "PAPER_ONLY" }, updated_at: "now" }] };
+    return { rows: [], rowCount: 1 };
+  }};
+  const store = createPaperStore(db);
+  const state = { mode: "PAPER_ONLY", enabled: false, balance: 100 };
+  const saved = await store.saveState(state);
+  assert.equal(saved.state.mode, "PAPER_ONLY");
+  assert.equal((await store.getState()).state.mode, "PAPER_ONLY");
+  assert.equal(calls.filter((call) => call.sql.includes("CREATE TABLE")).length, 1);
+  await assert.rejects(() => store.saveState({ mode: "LIVE" }), /PAPER_ONLY/);
+});
+
+test("paper event writes are idempotent and bounded", async () => {
+  const inserts = [];
+  const store = createPaperStore({ async query(sql, params) {
+    if (sql.startsWith("INSERT INTO paper_events")) { inserts.push(params); return { rowCount: 1, rows: [] }; }
+    return { rowCount: 0, rows: [] };
+  }});
+  const count = await store.appendEvents([
+    { id: "evt-1", type: "OPEN", symbol: "BTCUSDT", timestamp: 1_800_000_000_000 },
+    { id: "evt-1", type: "OPEN", symbol: "BTCUSDT" },
+    { type: "INVALID" }
+  ]);
+  assert.equal(count, 2);
+  assert.equal(inserts.length, 2);
+});

@@ -1,75 +1,80 @@
-# Safety and Trading Controls
+# Spot Trading Safety and Controls
 
 ## Non-negotiable limits
 
-- The trading engine is paper-trading only. Paper automation starts OFF and requires an explicit dashboard action.
-- No real order placement, cancellation, leverage-setting, transfer or withdrawal endpoint is implemented.
-- Optional Binance private-account access is strictly read-only and uses server-side credentials only; it does not enable live trading.
-- Gemini API key is server-side only and read from GEMINI_API_KEY.
-- Do not send private account data or API credentials to Gemini.
-- Do not log secrets or full request headers.
+- The strategy and paper engine are Binance Spot, LONG-only, and unleveraged.
+- Paper automation starts OFF and requires an explicit dashboard action.
+- No real order placement, cancellation, leverage-setting, transfer or withdrawal endpoint is part of the strategy.
+- The optional legacy Binance Futures account adapter is read-only and is not used by the spot strategy.
+- Gemini and secondary market-intelligence providers are optional. Deterministic scanning, risk checks and paper execution must work without paid AI or data subscriptions.
+- Never send private account data or API credentials to AI providers.
 
 ## Fail-closed conditions
 
 Block new simulated positions when:
-- Market data is stale or disconnected.
+- Market data is stale, disconnected, incomplete or future-dated.
+- Binance Spot order book is missing, crossed, malformed or older than the configured freshness window.
 - Any required timeframe lacks sufficient closed candles.
 - Indicator input contains invalid values.
-- Spread exceeds the configured threshold.
-- Exchange filters or quantity/notional constraints are unknown.
-- Stop distance is zero/invalid.
+- Bid/ask is crossed, malformed or stale when depth is used.
+- Stop distance is zero or invalid.
 - Reward/risk after estimated fees and slippage is below policy.
 - Daily loss limit has been reached.
 - Local persistence is unavailable.
-- Net reward/risk after estimated fees and slippage is below 2.0.
-- AI output fails schema validation or conflicts with deterministic checks.
+- Available quote cash cannot fund the full simulated position plus entry fee.
+- Binance Spot exchange filters are missing/invalid or normalized quantity violates step size, min/max quantity or minimum notional.
+- Portfolio exposure would exceed cash balance (maximum 1x).
+- The signal is not LONG.
+- Any required risk or market field is missing.
 
-## Initial paper defaults
+## Initial spot paper defaults
 
 - Starting simulated balance: 100 USDT.
-- Per-trade risk: 0.5% of current simulated equity.
-- Daily stop: 1.5% of session-start simulated equity.
-- Simulation leverage cap: 3x.
+- Per-trade risk budget: 0.5% of current equity.
+- Daily stop: 1.5% of session-start equity.
+- Maximum leverage: 1x; no margin or borrowing.
+- Maximum two open positions.
+- Maximum gross exposure: available USDT cash.
 - Minimum net reward/risk: 2.0 after estimated fees and slippage.
-- Estimated fees: 0.04% per fill; estimated slippage: 0.02% per fill (simulation assumptions only).
-- No averaging down.
-- No martingale.
-- No duplicate position for the same strategy/symbol/timeframe.
+- Estimated fee: 0.04% per fill; estimated slippage: 0.02% per fill (research assumptions; verify actual Binance fee tier and market conditions before any future live consideration).
+- No SHORT, averaging down or martingale.
 
-- The paper engine uses closed 5m candles and conservative stop-first handling when stop and target are touched in the same candle.
-- Historical backtest entries are filled at the next 5m open; risk sizing includes estimated adverse entry/stop slippage and both-side fees.
-- A stop gap is filled at the worse candle open when the market opens beyond the stop, plus adverse slippage. Target fills remain at their limit level in the historical model.
-- Backtest reports break down outcomes by symbol, direction, exit reason and signal-score band.
+## Accounting and execution simulation
+
+- Entry requires a fresh, valid Binance Spot best bid/ask snapshot and uses the best ask plus adverse slippage.
+- Entry reserves quote cash equal to notional plus entry fee.
+- Partial and full exits return sale proceeds net of exit fee to quote cash.
+- Position market value plus free cash determines equity; unrealized PnL is reported separately.
+- Historical signals are calculated from completed candles; entries occur no earlier than the next 5m open.
+- Stop/target conflicts within one candle use conservative stop-first handling.
+- Stop gaps use the worse observed candle open plus adverse slippage.
 - TP1 closes half and moves the remaining stop to entry; TP2 closes the remainder.
-- The browser must remain open for the 30-second refresh loop. Browser-local storage is not a durable server ledger.
+- Historical spread/slippage are proxies, not reconstructed historical order-book fills.
 
-These are test defaults, not evidence of profitability.
+## Data integrity
 
-## AI output
+- Use Binance Spot public endpoints for the spot strategy.
+- Remove duplicate candle open times deterministically.
+- Report expected bars, unique bars, missing bars and coverage.
+- Fail closed if historical coverage is below 99.5%.
+- Use only closed candles in indicator calculations.
+- Never insert current order-book or liquidation snapshots into historical candles.
+- Keep exchange/source labels attached to every external observation.
 
-AI confidence scores are descriptive model outputs, not calibrated probabilities. Never use them as standalone authorization to trade.
+## AI boundaries
 
-## Audit trail
+- AI commentary is optional and descriptive.
+- AI confidence is not a calibrated probability.
+- AI cannot set authoritative position sizes, balances, fills, stop rules or risk limits.
+- AI cannot override WAIT, data-quality failures or the LONG-only spot policy.
+- Missing, stale or contradictory provider values must be stated, not guessed.
 
-Record timestamps, data snapshot identifiers, strategy version, model id, AI output, validation results, simulated fills, fees, slippage, exit reason and PnL. Never record credentials.
+## Persistence and operations
 
-## Derivatives and liquidation-crowding research
+- The paper ledger is browser-local and not synchronized across devices.
+- The browser must remain open for the current polling loop; it is not a 24/7 monitoring service.
+- A new spot ledger key prevents old Futures-era positions from being imported.
+- LocalStorage clearing resets paper history. Export important reports before clearing browser data.
+- Rate limits, hosting quotas and free-tier limits may interrupt optional services. Do not claim guaranteed uptime.
 
-- Historical derivatives-aware tests may use Binance public OI statistics, funding history, taker buy/sell volume and global long/short account ratio.
-- Derivatives observations must be joined as-of the decision timestamp. Taker-volume rows are available only after their documented period has completed; future rows must never be used.
-- The filter classifies a crowded-side risk proxy from rising OI plus funding and global account-ratio agreement. It is not an observed liquidation-price map.
-- Do not infer exact future liquidation prices or dollar amounts from OI, funding or account ratios alone. Historical per-account leverage and liquidation prices are not present in those public aggregate endpoints.
-- Current liquidation totals, public order-book snapshots and market-wide aggregations must not be inserted into historical candles. Record them prospectively for forward paper observation only.
-- The enriched strategy must be compared to the technical baseline on identical candles, fees, slippage and risk limits. A higher result on one 30-day sample is not proof of an edge.
-
-## Binance private account visibility (read-only)
-
-- The optional adapter uses only signed GET USER_DATA endpoints: `/fapi/v3/balance` and `/fapi/v3/positionRisk`.
-- It has no order placement, cancellation, leverage-setting, transfer or withdrawal implementation.
-- Use a dedicated Binance API key with **Enable Reading** only. Do not enable Spot & Margin Trading, Futures Trading, withdrawals or transfers.
-- Restrict the key to the deployment's verified static outbound IP where possible. Do not assume a hosting provider has a static egress IP without confirming it.
-- Store `BINANCE_API_KEY`, `BINANCE_API_SECRET` and `BINANCE_ACCOUNT_ACCESS_TOKEN` only in the hosting provider's server-side secret manager. Never place them in GitHub, browser code, logs or chat.
-- The app's separate access token is submitted to `POST /api/account/session`, which accepts same-origin requests only and sets a 15-minute HttpOnly, SameSite=Strict cookie. Session creation and logout reject missing, malformed, cross-origin, and (in production) non-HTTPS Origin headers. `GET /api/account/binance` requires the signed cookie and returns `Cache-Control: no-store`, including authorization and upstream-error responses. Login attempts are rate-limited per client IP.
-- Keep the dashboard behind HTTPS. Never expose the app access token or Binance credentials to browser bundles beyond the short-lived login submission; credentials are never sent to Gemini.
-- The adapter uses Binance server time and a 5-second `recvWindow` for signed requests.
-- A successful response proves only that read-only account data can be fetched; it does not enable live trading or authorize an order.
+These controls reduce avoidable simulation errors; they do not establish profitability or guarantee a 95% win rate.

@@ -3,8 +3,9 @@ import { calculateIndicators } from "../server/indicators.js";
 import { evaluateMarket } from "./strategy/scanner.js";
 import { analyzeDailyStructure } from "./strategy/dailyStructure.js";
 import { createPaperState, getPaperMetrics, processPaperSnapshot, closePaperPosition } from "./strategy/paperTrading.js";
+import { parseSpotSymbolFilters } from "./strategy/spotFilters.js";
 import { runBacktest as runHistoricalBacktest, DAY_MS } from "./strategy/backtest.js";
-import { evaluateMarketWithDerivatives, DERIVATIVE_PERIOD_MS } from "./strategy/derivativesIntelligence.js";
+import { createLatestWriteQueue } from "./strategy/latestWriteQueue.js";
 
 const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"];
 const BACKTEST_SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
@@ -26,8 +27,18 @@ const currency = (value, digits = 2) =>
     : new Intl.NumberFormat("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
 const dateLabel = (value) => new Date(value).toLocaleString("tr-TR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
+async function fetchBinanceSpotFilters() {
+  const url = new URL("https://data-api.binance.vision/api/v3/exchangeInfo");
+  url.searchParams.set("symbols", JSON.stringify(SYMBOLS));
+  const response = await fetch(url);
+  if (!response.ok) throw new Error("Binance Spot exchangeInfo HTTP " + response.status);
+  const payload = await response.json();
+  if (!Array.isArray(payload.symbols)) throw new Error("Binance Spot exchangeInfo formatı geçersiz.");
+  return Object.fromEntries(payload.symbols.map((item) => [item.symbol, parseSpotSymbolFilters(item)]));
+}
+
 async function fetchBinanceDepthSnapshot(symbol) {
-  const url = new URL("https://fapi.binance.com/fapi/v1/depth");
+  const url = new URL("https://data-api.binance.vision/api/v3/depth");
   url.searchParams.set("symbol", symbol);
   url.searchParams.set("limit", "20");
   const response = await fetch(url);
@@ -56,78 +67,17 @@ async function fetchBinanceDepthSnapshot(symbol) {
   };
 }
 
-async function fetchBinanceHistory(path, symbol, startTime, endTime, period, limit) {
-  const url = new URL("https://fapi.binance.com" + path);
-  url.searchParams.set("symbol", symbol);
-  url.searchParams.set("startTime", String(startTime));
-  url.searchParams.set("endTime", String(endTime));
-  url.searchParams.set("limit", String(limit));
-  if (period) url.searchParams.set("period", period);
-  const response = await fetch(url);
-  if (!response.ok) throw new Error("Binance türev verisi " + path + " " + symbol + " HTTP " + response.status);
-  const payload = await response.json();
-  if (!Array.isArray(payload)) throw new Error(path + " " + symbol + " için beklenmeyen veri formatı.");
-  return payload;
-}
-
-async function fetchHistoricalDerivatives(symbol, startTime, endTime) {
-  const [openInterestRows, takerRows, ratioRows, fundingRows] = await Promise.all([
-    fetchBinanceHistory("/futures/data/openInterestHist", symbol, startTime, endTime, "2h", 500),
-    fetchBinanceHistory("/futures/data/takerlongshortRatio", symbol, startTime, endTime, "2h", 500),
-    fetchBinanceHistory("/futures/data/globalLongShortAccountRatio", symbol, startTime, endTime, "2h", 500),
-    fetchBinanceHistory("/fapi/v1/fundingRate", symbol, startTime, endTime, null, 1000)
-  ]);
-  const toNumber = (value) => {
-    const n = Number(value);
-    return Number.isFinite(n) ? n : null;
-  };
-  const openInterest = openInterestRows.map((row) => ({
-    timestamp: Number(row.timestamp),
-    sumOpenInterest: toNumber(row.sumOpenInterest),
-    sumOpenInterestValue: toNumber(row.sumOpenInterestValue)
-  })).filter((row) => Number.isFinite(row.timestamp) && row.sumOpenInterestValue > 0)
-    .sort((a, b) => a.timestamp - b.timestamp);
-  const takerFlow = takerRows.map((row) => ({
-    timestamp: Number(row.timestamp),
-    availableAt: Number(row.timestamp) + DERIVATIVE_PERIOD_MS,
-    buySellRatio: toNumber(row.buySellRatio),
-    buyVol: toNumber(row.buyVol),
-    sellVol: toNumber(row.sellVol)
-  })).filter((row) => Number.isFinite(row.availableAt) && row.buySellRatio > 0)
-    .sort((a, b) => a.availableAt - b.availableAt);
-  const globalLongShort = ratioRows.map((row) => ({
-    timestamp: Number(row.timestamp),
-    longShortRatio: toNumber(row.longShortRatio),
-    longAccount: toNumber(row.longAccount),
-    shortAccount: toNumber(row.shortAccount)
-  })).filter((row) => Number.isFinite(row.timestamp) && row.longShortRatio > 0)
-    .sort((a, b) => a.timestamp - b.timestamp);
-  const funding = fundingRows.map((row) => ({
-    fundingTime: Number(row.fundingTime),
-    fundingRate: toNumber(row.fundingRate),
-    markPrice: toNumber(row.markPrice)
-  })).filter((row) => Number.isFinite(row.fundingTime) && Number.isFinite(row.fundingRate))
-    .sort((a, b) => a.fundingTime - b.fundingTime);
-
-  if (openInterest.length < 200 || takerFlow.length < 200 || globalLongShort.length < 200 || funding.length < 10) {
-    throw new Error(symbol + " türev verisi yetersiz. OI " + openInterest.length +
-      ", taker " + takerFlow.length + ", long/short " + globalLongShort.length +
-      ", funding " + funding.length + ". Testi eksik veriyle çalıştırmayacağım.");
-  }
-  return { openInterest, takerFlow, globalLongShort, funding };
-}
-
 async function fetchHistoricalCandles(symbol, startTime, endTime) {
   const candles = [];
   let cursor = startTime;
   let pages = 0;
   while (cursor <= endTime && pages < 20) {
-    const url = new URL("https://fapi.binance.com/fapi/v1/klines");
+    const url = new URL("https://data-api.binance.vision/api/v3/klines");
     url.searchParams.set("symbol", symbol);
     url.searchParams.set("interval", "5m");
     url.searchParams.set("startTime", String(cursor));
     url.searchParams.set("endTime", String(endTime));
-    url.searchParams.set("limit", "1500");
+    url.searchParams.set("limit", "1000");
     const response = await fetch(url);
     if (!response.ok) throw new Error("Binance geçmiş veri " + symbol + " HTTP " + response.status);
     const rows = await response.json();
@@ -144,7 +94,7 @@ async function fetchHistoricalCandles(symbol, startTime, endTime) {
     if (!(next > cursor)) throw new Error(symbol + " geçmiş veri sayfalamasında ilerleme olmadı.");
     cursor = next;
     pages += 1;
-    if (rows.length < 1500) break;
+    if (rows.length < 1000) break;
   }
   if (pages >= 20 && cursor <= endTime) throw new Error(symbol + " geçmiş veri indirme sayfa sınırına ulaştı.");
   const unique = new Map(candles.map((candle) => [candle.openTime, candle]));
@@ -195,15 +145,33 @@ function App() {
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState("");
   const [paperState, setPaperState] = useState(() => {
-    try { const saved = localStorage.getItem("ai-trading-paper-v1"); return saved ? JSON.parse(saved) : createPaperState(); }
+    try { const saved = localStorage.getItem("ai-trading-paper-spot-v2"); return saved ? JSON.parse(saved) : createPaperState(); }
     catch { return createPaperState(); }
   });
   const [paperStorageError, setPaperStorageError] = useState("");
+  const [paperRemoteStatus, setPaperRemoteStatus] = useState("LOCAL_ONLY");
+  const paperRemoteReady = useRef(false);
+  const paperRemoteWriter = useRef(null);
+  if (!paperRemoteWriter.current) {
+    paperRemoteWriter.current = createLatestWriteQueue(async (state, { signal }) => {
+      const response = await fetch("/api/paper/state", {
+        method: "PUT", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
+        body: JSON.stringify({ state }), signal
+      });
+      if (!response.ok) throw new Error("Sunucu Paper Trading kaydı güncellenemedi.");
+    }, {
+      onSuccess: () => setPaperRemoteStatus("CONNECTED"),
+      onError: (err) => {
+        setPaperRemoteStatus("ERROR");
+        setPaperStorageError(err.message || "Sunucu Paper Trading kaydı güncellenemedi.");
+      }
+    });
+    paperRemoteWriter.current.disable();
+  }
   const [backtestLoading, setBacktestLoading] = useState(false);
   const [backtestError, setBacktestError] = useState("");
   const [backtestResult, setBacktestResult] = useState(null);
   const [derivativesBacktestResult, setDerivativesBacktestResult] = useState(null);
-  const [leverageComparisonResults, setLeverageComparisonResults] = useState(null);
   const [storageReady] = useState(() => {
     try { const key = "__paper_storage_test__"; localStorage.setItem(key, "1"); localStorage.removeItem(key); return true; }
     catch { return false; }
@@ -213,10 +181,11 @@ function App() {
     setRefreshing(true);
     try {
       const timeframes = ["5m", "15m", "1h", "4h", "1d"];
+      const exchangeFiltersBySymbol = await fetchBinanceSpotFilters().catch(() => ({}));
       const symbols = await Promise.all(SYMBOLS.map(async (symbol) => {
         const [frames, binanceBook] = await Promise.all([
           Promise.all(timeframes.map(async (interval) => {
-          const url = new URL("https://fapi.binance.com/fapi/v1/klines");
+          const url = new URL("https://data-api.binance.vision/api/v3/klines");
           url.searchParams.set("symbol", symbol);
           url.searchParams.set("interval", interval);
           url.searchParams.set("limit", "160");
@@ -244,6 +213,7 @@ function App() {
           indicators: framesByTime["15m"].indicators,
           candles: framesByTime["5m"].candles,
           binanceBook,
+          exchangeFilters: exchangeFiltersBySymbol[symbol] || null,
           dailyAnalysis: analyzeDailyStructure(framesByTime["1d"].candles),
           dailyCandles: framesByTime["1d"].candles,
           timeframes: Object.fromEntries(timeframes.filter((tf) => tf !== "1d").map((tf) => [tf, framesByTime[tf].indicators]))
@@ -252,7 +222,7 @@ function App() {
       const nextSignals = symbols.map((market) => evaluateMarket(market));
       setPaperState((previous) => processPaperSnapshot(previous, symbols, nextSignals, Date.now()));
       setSnapshot({
-        source: "Binance USDⓈ-M public market data (browser connection, closed candles)",
+        source: "Binance Spot public market data (browser connection, closed candles)",
         fetchedAt: new Date().toISOString(),
         symbols,
         safety: { mode: "PAPER_ONLY", privateAccountData: false, realOrdersEnabled: false }
@@ -324,8 +294,10 @@ function App() {
     }
   }, []);
   useEffect(() => {
-    try { localStorage.setItem("ai-trading-paper-v1", JSON.stringify(paperState)); setPaperStorageError(""); }
+    try { localStorage.setItem("ai-trading-paper-spot-v2", JSON.stringify(paperState)); setPaperStorageError(""); }
     catch { setPaperStorageError("Tarayıcı depolaması kullanılamıyor. Güvenlik için yeni paper işlemleri devre dışı bırakılmalıdır."); }
+    if (!paperRemoteReady.current) return;
+    paperRemoteWriter.current.enqueue(paperState);
   }, [paperState]);
   useEffect(() => {
     loadMarket(); loadHealth(); loadIntelligence();
@@ -404,95 +376,94 @@ function App() {
   const paperPrices = Object.fromEntries((snapshot?.symbols || []).map((market) => [market.symbol, market.price]));
   const paperMetrics = getPaperMetrics(paperState, paperPrices);
   const latestPaperRescan = paperState.events?.find((event) => event.type === "RESCAN") || null;
+  const connectPaperStorage = async () => {
+    const accessToken = window.prompt("Sunucu PAPER_STORE_ACCESS_TOKEN değerini gir. Bu değer yalnızca bu istekte kullanılır ve tarayıcıya kaydedilmez:");
+    if (!accessToken) return;
+    setPaperRemoteStatus("CONNECTING");
+    paperRemoteReady.current = false;
+    paperRemoteWriter.current.disable();
+    try {
+      const login = await fetch("/api/paper/session", {
+        method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
+        body: JSON.stringify({ accessToken })
+      });
+      if (!login.ok) throw new Error(login.status === 503 ? "Sunucu kalıcı depolama için yapılandırılmamış." : "Sunucu oturumu açılamadı.");
+      const loaded = await fetch("/api/paper/state", { credentials: "same-origin", cache: "no-store" });
+      if (!loaded.ok) throw new Error("Sunucudaki Paper Trading kaydı okunamadı.");
+      const payload = await loaded.json();
+      if (payload.state) {
+        if (payload.state.mode !== "PAPER_ONLY" || !Array.isArray(payload.state.positions) || !Array.isArray(payload.state.trades) || !Array.isArray(payload.state.events)) {
+          throw new Error("Sunucudaki kayıt geçerli PAPER_ONLY formatında değil.");
+        }
+        setPaperState(payload.state);
+      } else {
+        const local = paperState;
+        const saved = await fetch("/api/paper/state", {
+          method: "PUT", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
+          body: JSON.stringify({ state: local })
+        });
+        if (!saved.ok) throw new Error("Mevcut yerel Paper Trading kaydı sunucuya aktarılamadı.");
+      }
+      paperRemoteReady.current = true;
+      paperRemoteWriter.current.enable();
+      setPaperRemoteStatus("CONNECTED");
+    } catch (err) {
+      paperRemoteReady.current = false;
+      setPaperRemoteStatus("ERROR");
+      setPaperStorageError(err.message || "Kalıcı Paper Trading bağlantısı kurulamadı.");
+    }
+  };
+  const disconnectPaperStorage = async () => {
+    try { await fetch("/api/paper/session", { method: "DELETE", credentials: "same-origin" }); } catch {}
+    paperRemoteReady.current = false;
+    paperRemoteWriter.current.disable();
+    setPaperRemoteStatus("LOCAL_ONLY");
+  };
   const togglePaper = () => setPaperState((previous) => ({ ...previous, enabled: !previous.enabled }));
   const resetPaper = () => { if (window.confirm("Sanal bakiye, açık pozisyonlar ve işlem geçmişi sıfırlansın mı?")) setPaperState(createPaperState()); };
   const executeHistoricalBacktest = async () => {
-    setBacktestLoading(true); setBacktestError(""); setBacktestResult(null); setDerivativesBacktestResult(null); setLeverageComparisonResults(null);
+    setBacktestLoading(true); setBacktestError(""); setBacktestResult(null); setDerivativesBacktestResult(null);
     try {
       const now = Date.now();
       const intervalMs = 5 * 60 * 1000;
-      // Binance historical derivatives endpoints expose at most the latest 30 days.
-      // Reserve an 8h OI warm-up plus a 15m safety margin inside that window so
-      // every strategy is evaluated over the same fully-supported test interval.
-      const derivativesStart = Math.ceil((now - 30 * DAY_MS + 15 * 60 * 1000) / intervalMs) * intervalMs;
-      const testStart = derivativesStart + 8 * 60 * 60 * 1000;
+      const testStart = Math.floor((now - 30 * DAY_MS) / intervalMs) * intervalMs;
       const downloadStart = Math.floor((testStart - 15 * DAY_MS) / intervalMs) * intervalMs;
       const endTime = now - 1;
       const entries = await Promise.all(BACKTEST_SYMBOLS.map(async (symbol) => [
         symbol,
         await fetchHistoricalCandles(symbol, downloadStart, endTime)
       ]));
-      const derivativesEntries = await Promise.all(BACKTEST_SYMBOLS.map(async (symbol) => [
-        symbol,
-        await fetchHistoricalDerivatives(symbol, derivativesStart, endTime)
-      ]));
       const candlesBySymbol = Object.fromEntries(entries);
-      const derivativesBySymbol = Object.fromEntries(derivativesEntries);
-      const counts = Object.values(candlesBySymbol).map((items) => items.length);
-      if (counts.some((count) => count < 8000)) {
-        throw new Error("30 günlük test ve indikatör ısınma süresi için yeterli 5 dakikalık mum alınamadı: " + counts.join(" / "));
+      const expectedBars = Math.floor((endTime - downloadStart) / intervalMs) + 1;
+      const downloadedCandles = Object.fromEntries(entries.map(([symbol, items]) => [symbol, items.length]));
+      const dataQuality = Object.fromEntries(entries.map(([symbol, items]) => {
+        const unique = new Map(items.map((item) => [item.openTime, item]));
+        const sorted = [...unique.values()].sort((a,b)=>a.openTime-b.openTime);
+        let missingBars = 0;
+        for(let i=1;i<sorted.length;i++) missingBars += Math.max(0,Math.round((sorted[i].openTime-sorted[i-1].openTime)/intervalMs)-1);
+        const coveragePct = Number((sorted.length / expectedBars * 100).toFixed(3));
+        return [symbol,{uniqueCandles:sorted.length,missingBars,coveragePct}];
+      }));
+      if (Object.values(dataQuality).some((item) => item.coveragePct < 99.5)) {
+        throw new Error("Spot mum verisi kapsaması %99,5 altında; backtest güvenilirlik için durduruldu: " + JSON.stringify(dataQuality));
       }
-      // Both models see the same candles, fees, risk limits and test period.
-      // Only the second model receives historical OI/funding/taker/long-short context.
       const baseline = runHistoricalBacktest({
         candlesBySymbol,
         startTime: testStart,
         endTime,
-        settings: { startingBalance: 100 }
+        settings: { marketType: "SPOT", startingBalance: 100, maxLeverage: 1, allowShort: false }
       });
-      const leverageComparison = [3, 5, 10, 20].map((leverage) => {
-        const result = runHistoricalBacktest({
-          candlesBySymbol,
-          startTime: testStart,
-          endTime,
-          settings: {
-            startingBalance: 100,
-            maxLeverage: leverage,
-            targetLeverage: leverage,
-            positionSizingMode: "FIXED_PER_POSITION_LEVERAGE"
-          }
-        });
-        return {
-          leverage,
-          metrics: result.metrics,
-          period: result.period,
-          trades: result.trades.length,
-          averageLeverage: result.trades.length ? result.trades.reduce((sum, trade) => sum + (trade.leverage || 0), 0) / result.trades.length : 0,
-          peakLeverage: result.trades.reduce((peak, trade) => Math.max(peak, trade.leverage || 0), 0),
-          averageStopRiskPct: result.trades.length ? result.trades.reduce((sum, trade) => sum + (trade.estimatedRiskPctOfEquity || 0), 0) / result.trades.length : 0
-        };
-      });
-
-      const enhanced = runHistoricalBacktest({
-        candlesBySymbol,
-        derivativesBySymbol,
-        evaluator: (market, context) => evaluateMarketWithDerivatives(market, context),
-        startTime: testStart,
-        endTime,
-        settings: { startingBalance: 100 }
-      });
-      const downloadedCandles = Object.fromEntries(entries.map(([symbol, items]) => [symbol, items.length]));
-      const downloadedDerivatives = Object.fromEntries(derivativesEntries.map(([symbol, data]) => [symbol, {
-        openInterest: data.openInterest.length,
-        takerFlow: data.takerFlow.length,
-        globalLongShort: data.globalLongShort.length,
-        funding: data.funding.length
-      }]));
-      setLeverageComparisonResults(leverageComparison);
       setBacktestResult({
         ...baseline,
-        dataSource: "Binance USDⓈ-M Futures · 5m candles",
+        dataSource: "Binance Spot · 5m candles · LONG-only · no leverage",
         downloadedCandles,
-        downloadedDerivatives
+        dataQuality,
+        assumptions: { market: "SPOT", leverage: 1, allowShort: false, warmupDays: 15, testDays: 30 }
       });
-      setDerivativesBacktestResult({
-        ...enhanced,
-        dataSource: "Binance USDⓈ-M Futures · 5m + 2h derivatives history",
-        downloadedCandles,
-        downloadedDerivatives
-      });
+      setDerivativesBacktestResult(null);
+      setLeverageComparisonResults(null);
     } catch (err) {
-      setBacktestError(err.message || "Geçmiş veri simülasyonu başarısız.");
+      setBacktestError(err.message || "Geçmiş spot veri simülasyonu başarısız.");
     } finally {
       setBacktestLoading(false);
     }
@@ -515,10 +486,10 @@ function App() {
 
   return <main className="app-shell">
     <header className="topbar"><div className="brand"><div className="brand-mark">A</div><div><div className="brand-name">TRADING COMMAND CENTER</div><div className="brand-subtitle">AI destekli piyasa analizi</div></div></div><div className="top-status"><span className="status-pill"><i className="pulse-dot" /> PUBLIC MARKET DATA</span><span className="status-pill paper-pill">PAPER MODE · LIVE OFF</span></div></header>
-    <section className="hero"><div><div className="eyebrow">MARKET OVERVIEW / USDⓈ-M FUTURES</div><h1>Piyasa Komuta Merkezi</h1><p>Kapanmış mumlardan oluşan public piyasa verisini izle, teknik görünümü incele ve Gemini’den bağımsız piyasa yorumu al.</p></div><div className="hero-actions"><div className="updated">Son veri alımı <strong>{updatedAt}</strong></div><button className="secondary-button" onClick={() => loadMarket(true)} disabled={refreshing}>{refreshing ? "Yenileniyor…" : "↻ Veriyi yenile"}</button></div></section>
-    <section className="safety-strip"><div className="safety-icon">✓</div><div><strong>Güvenli test modu</strong><span>Piyasa analizi public verilerle çalışır. İsteğe bağlı hesap paneli yalnızca Binance Futures bakiyesi ve açık pozisyonları salt okunur görüntüler. Uygulama gerçek emir, para transferi veya çekim yapmaz; paper işlemleri yalnızca sanal bakiyede çalışır.</span></div></section>
+    <section className="hero"><div><div className="eyebrow">MARKET OVERVIEW / SPOT</div><h1>Piyasa Komuta Merkezi</h1><p>Kapanmış mumlardan oluşan public piyasa verisini izle, teknik görünümü incele ve Gemini’den bağımsız piyasa yorumu al.</p></div><div className="hero-actions"><div className="updated">Son veri alımı <strong>{updatedAt}</strong></div><button className="secondary-button" onClick={() => loadMarket(true)} disabled={refreshing}>{refreshing ? "Yenileniyor…" : "↻ Veriyi yenile"}</button></div></section>
+    <section className="safety-strip"><div className="safety-icon">✓</div><div><strong>Güvenli test modu</strong><span>Piyasa analizi public verilerle çalışır. İsteğe bağlı eski Futures hesap paneli salt okunurdur; spot stratejinin parçası değildir. Uygulama gerçek emir, para transferi veya çekim yapmaz; paper işlemleri yalnızca sanal bakiyede çalışır.</span></div></section>
     <section className="panel account-panel">
-      <div className="section-heading"><div><div className="eyebrow">BINANCE USDⓈ-M / PRIVATE READ-ONLY</div><h2>Gerçek hesap görünümü</h2></div><span className="status-pill paper-pill">EMİR GÖNDERME KAPALI</span></div>
+      <div className="section-heading"><div><div className="eyebrow">LEGACY FUTURES / PRIVATE READ-ONLY</div><h2>Eski Futures hesap görünümü (salt okunur)</h2></div><span className="status-pill paper-pill">EMİR GÖNDERME KAPALI</span></div>
       {!health?.binanceReadOnlyAccountConfigured ? <div className="notice">Binance hesap bağlantısı sunucu ortamında henüz yapılandırılmadı. API Key, Secret ve uygulama erişim anahtarı sunucunun gizli değişkenlerine eklenmeli.</div> : null}
       {!accountData ? <div className="account-login">
         <p>Bu oturum anahtarı yalnızca bu panelin 15 dakikalık güvenli oturumunu açar. Binance API Secret'ını buraya yazma.</p>
@@ -618,33 +589,14 @@ function App() {
       {selectedSignal.tradePlan && <div className="plan-grid"><Metric label="REFERANS GİRİŞ" value={currency(selectedSignal.tradePlan.entry, 2)} /><Metric label="STOP REFERANSI" value={currency(selectedSignal.tradePlan.stop, 2)} /><Metric label="HEDEF 1" value={currency(selectedSignal.tradePlan.target1, 2)} /><Metric label="HEDEF 2" value={currency(selectedSignal.tradePlan.target2, 2)} /></div>}
     </section>}
     <section className="panel backtest-panel">
-      <div className="section-heading"><div><div className="eyebrow">HISTORICAL STRATEGY VALIDATION</div><h2>Tarihsel strateji karşılaştırması</h2></div><span className="decision-chip signal-wait">SADECE SANAL TEST</span></div>
-      <p className="paper-safety-note">İki model de Binance USDⓈ-M geçmiş 5 dakikalık mumlarında çalışır. B modeli ayrıca 2 saatlik OI, funding, taker alım/satım ve genel long/short hesap oranını kullanır. Sinyal kapanmış veride hesaplanır, giriş bir sonraki mumun açılışında simüle edilir. Komisyon, kayma, %0,5 risk, günlük %1,5 zarar kilidi ve 20x portföy tavanı uygulanır. Tarihsel gerçek likidasyon fiyat kümeleri Binance kamuya açık geçmiş API'sinde bulunmadığından bunlar gerçek fiyat seviyeleri gibi sunulmaz.</p>
-      <div className="paper-toolbar"><div><strong>Test aralığı: Binance türev verisinin desteklediği ortak dönem</strong><small>Binance'in 30 günlük türev veri sınırı ve 8 saatlik indikatör/türev ısınması nedeniyle test yaklaşık 29 gün 16 saat sürer. Gerçek emir gönderilmez.</small></div><div className="paper-actions"><button className="primary-button" onClick={executeHistoricalBacktest} disabled={backtestLoading}>{backtestLoading ? "Geçmiş veriler alınıyor ve test ediliyor…" : "İki stratejiyi karşılaştır"}</button></div></div>
+      <div className="section-heading"><div><div className="eyebrow">HISTORICAL STRATEGY VALIDATION</div><h2>Tarihsel Spot doğrulama</h2></div><span className="decision-chip signal-wait">SADECE SANAL TEST</span></div>
+      <p className="paper-safety-note">Binance Spot 5 dakikalık mumları kullanılır. Strateji yalnızca LONG spot pozisyon açar; kaldıraç ve SHORT yoktur. 15 günlük indikatör ısınması ve 30 günlük test dönemi uygulanır. Sinyal kapanmış mumda hesaplanır, giriş sonraki mum açılışında simüle edilir. Komisyon ve kayma varsayımları maliyete eklenir; veri kapsaması %99,5 altında kalırsa test durdurulur.</p>
+      <div className="paper-toolbar"><div><strong>Test aralığı: Son 30 gün Spot verisi</strong><small>15 günlük indikatör ısınması + 30 günlük test. Gerçek emir gönderilmez.</small></div><div className="paper-actions"><button className="primary-button" onClick={executeHistoricalBacktest} disabled={backtestLoading}>{backtestLoading ? "Geçmiş veriler alınıyor ve test ediliyor…" : "30 günlük Spot backtest çalıştır"}</button></div></div>
       {backtestError && <div className="alert error-alert">{backtestError}</div>}
-      {backtestLoading && <div className="notice">BTC, ETH ve SOL için 5 dakikalık mumlar ile 2 saatlik OI, funding, taker ve global long/short geçmişi indiriliyor. İki strateji aynı veri üzerinde karşılaştırılıyor; sekmeyi kapatmayın.</div>}
-      {leverageComparisonResults && <section className="model-comparison-section">
-        <div className="paper-subheading"><strong>Pozisyon başına gerçek kaldıraç testi</strong><span>100 USDT başlangıç · Her pozisyon hedef kaldıraçla boyutlandırılır; risk sabit değildir</span></div>
-        <div className="table-wrap"><table className="data-table">
-          <thead><tr><th>Hedef kaldıraç</th><th>Ort. kullanılan</th><th>En yüksek</th><th>Ort. stop riski</th><th>Son bakiye</th><th>Net PnL</th><th>İşlem</th><th>Kazanma</th><th>Profit factor</th><th>Maks. düşüş</th></tr></thead>
-          <tbody>{leverageComparisonResults.map((item) => <tr key={item.leverage}>
-            <td><strong>{item.leverage}x</strong></td>
-            <td>{currency(item.averageLeverage, 2)}x</td>
-            <td>{currency(item.peakLeverage, 2)}x</td>
-            <td>{currency(item.averageStopRiskPct, 2)}%</td>
-            <td>{currency(item.metrics.endingBalance, 2)} USDT</td>
-            <td>{(item.metrics.netPnl >= 0 ? "+" : "") + currency(item.metrics.netPnl, 2)} USDT</td>
-            <td>{item.metrics.totalTrades}</td>
-            <td>{currency(item.metrics.winRatePct, 1)}%</td>
-            <td>{currency(item.metrics.profitFactor, 2)}</td>
-            <td>{currency(item.metrics.maxDrawdownPct, 2)}%</td>
-          </tr>)}</tbody>
-        </table></div>
-        <small>Aynı sinyal akışı ve mumlarla her pozisyonun nominal büyüklüğü özkaynak × hedef kaldıraç olarak hesaplanır. Stop riski kaldıraçla artar; %0,5 sabit risk kuralı bu tabloda uygulanmaz. Bakım marjı, fonlama ve borsa likidasyon motoru bu simülasyonda modellenmez; bu nedenle yüksek kaldıraç sonuçları likidasyon güvenliği olarak yorumlanamaz.</small>
-      </section>}
+      {backtestLoading && <div className="notice">BTC, ETH ve SOL için Binance Spot 5 dakikalık mumlar indiriliyor; veri kalitesi kontrol ediliyor ve LONG-only test çalıştırılıyor. Sekmeyi kapatmayın.</div>}
       {backtestResult && <>
         <div className="analysis-meta">{backtestResult.dataSource} · {dateLabel(backtestResult.period.start)} – {dateLabel(backtestResult.period.end)} · Her varlıkta {backtestResult.period.candlesPerSymbol.toLocaleString("tr-TR")} ortak mum</div>
-        <div className="analysis-meta">2 saatlik geçmiş: {Object.entries(derivativesBacktestResult?.derivativesData || {}).map(([symbol, rows]) => symbol.replace("USDT", "") + " OI " + rows.openInterestRows + " · Taker " + rows.takerFlowRows + " · L/S " + rows.globalLongShortRows + " · Funding " + rows.fundingRows).join(" | ")}</div>
+        <div className="analysis-meta">Spot varsayımları: {backtestResult.assumptions?.market} · Kaldıraç {backtestResult.assumptions?.leverage}x · SHORT {backtestResult.assumptions?.allowShort ? "açık" : "kapalı"} · Mum kapsaması: {Object.entries(backtestResult.dataQuality || {}).map(([symbol, item]) => symbol.replace("USDT", "") + " " + item.coveragePct + "% (eksik " + item.missingBars + ")").join(" | ")}</div>
         {derivativesBacktestResult && <div className="model-comparison-section">
           <div className="paper-subheading"><strong>Strateji karşılaştırması</strong><span>Aynı fiyat verisi · aynı risk · aynı maliyet</span></div>
           <div className="model-comparison">
@@ -710,7 +662,10 @@ function App() {
     </section>
     <section className="panel paper-panel">
       <div className="section-heading"><div><div className="eyebrow">SIMULATED EXECUTION ENGINE</div><h2>Paper trading masası</h2></div><span className="decision-chip signal-wait">GERÇEK PARA YOK</span></div>
-      <div className="paper-toolbar"><div><strong>{paperState.enabled ? "OTOMATİK PAPER AÇIK" : "OTOMATİK PAPER KAPALI"}</strong><small>Yalnızca sanal bakiye · 100 USDT başlangıç · en fazla 2 açık pozisyon</small></div><div className="paper-actions"><button className={paperState.enabled ? "secondary-button danger-button" : "primary-button"} onClick={togglePaper} disabled={!storageReady || Boolean(paperStorageError)}>{paperState.enabled ? "Otomatiği durdur" : "Paper otomatiği başlat"}</button><button className="secondary-button" onClick={resetPaper}>Sıfırla</button></div></div>
+      <div className="paper-subheading"><strong>Kalıcı sunucu kaydı</strong><span>{paperRemoteStatus === "CONNECTED" ? "BAĞLI" : paperRemoteStatus === "CONNECTING" ? "BAĞLANIYOR" : paperRemoteStatus === "ERROR" ? "BAĞLANTI HATASI" : "YALNIZCA TARAYICI"}</span></div>
+      <div className="paper-actions"><button className="secondary-button" onClick={paperRemoteStatus === "CONNECTED" ? disconnectPaperStorage : connectPaperStorage} disabled={paperRemoteStatus === "CONNECTING"}>{paperRemoteStatus === "CONNECTED" ? "Sunucu bağlantısını kes" : "Sunucu kaydına bağlan"}</button></div>
+      <div className="paper-safety-note">Sunucu bağlantısı isteğe bağlıdır. Bağlanırken sunucuda kayıt varsa o yüklenir; kayıt yoksa mevcut yerel kayıt ilk kez aktarılır. Erişim anahtarı tarayıcı depolamasına yazılmaz.</div>
+      <div className="paper-toolbar"><div><strong>{paperState.enabled ? "OTOMATİK PAPER AÇIK" : "OTOMATİK PAPER KAPALI"}</strong><small>Yalnızca sanal bakiye · 100 USDT başlangıç · en fazla 2 nakit karşılığı spot pozisyon</small></div><div className="paper-actions"><button className={paperState.enabled ? "secondary-button danger-button" : "primary-button"} onClick={togglePaper} disabled={!storageReady || Boolean(paperStorageError)}>{paperState.enabled ? "Otomatiği durdur" : "Paper otomatiği başlat"}</button><button className="secondary-button" onClick={resetPaper}>Sıfırla</button></div></div>
       {!storageReady && <div className="alert error-alert">Bu tarayıcıda kalıcı yerel depolama kullanılamıyor. Paper otomatik giriş güvenlik için kapalı.</div>}
       {paperStorageError && <div className="alert error-alert">{paperStorageError}</div>}
       <div className="paper-metrics">
@@ -732,7 +687,7 @@ function App() {
       {latestPaperRescan && <div className="paper-safety-note"><strong>Sonraki fırsat takibi:</strong> {latestPaperRescan.message} Son çıkış: {latestPaperRescan.exitReason} · {latestPaperRescan.referencePrice ? currency(latestPaperRescan.referencePrice, 2) : "—"} USDT. Yeni giriş, yeni kapanmış mumda tekrar teyit edilir.</div>}
       <div className="paper-subheading"><strong>İşlem günlüğü</strong><span>Son 10 kayıt</span></div>
       {paperState.trades.length ? <div className="paper-table-wrap"><table className="paper-table"><thead><tr><th>Varlık</th><th>Yön</th><th>Giriş</th><th>Çıkış</th><th>Net PnL</th><th>Durum</th></tr></thead><tbody>{paperState.trades.slice(0,10).map((trade) => <tr key={trade.id}><td>{trade.symbol}</td><td>{trade.side}</td><td>{currency(trade.entryPrice,2)}</td><td>{trade.exitPrice ? currency(trade.exitPrice,2) : "—"}</td><td className={trade.netPnl >= 0 ? "positive" : "negative"}>{trade.netPnl >= 0 ? "+" : ""}{currency(trade.netPnl,3)}</td><td>{trade.status === "OPEN" ? "Açık" : trade.exitReason || "Kapalı"}</td></tr>)}</tbody></table></div> : <div className="empty-state paper-empty">Henüz paper işlem kaydı yok.</div>}
-      <div className="paper-safety-note">Risk varsayılanları: işlem başına %0,5 özkaynak riski · günlük %1,5 kayıp kilidi · en fazla 20x simülasyon kaldıraç · giriş/çıkış komisyonu ve kayma varsayımı. Motor tarayıcı açıkken 30 saniyede bir piyasayı yeniden tarar; strateji yalnızca yeni kapanmış mumla sinyalini günceller. TP/STOP sonrası aynı mumda tekrar giriş yapmaz, sonraki yeni mumda LONG/SHORT fırsatlarını yeniden sıralar. Bu henüz 7/24 sunucu botu değildir.</div>
+      <div className="paper-safety-note">Risk varsayılanları: işlem başına %0,5 özkaynak riski · günlük %1,5 kayıp kilidi · kaldıraç yok · yalnızca nakit karşılığı LONG spot · giriş/çıkış komisyonu ve kayma varsayımı. Motor tarayıcı açıkken 30 saniyede bir piyasayı yeniden tarar; strateji yalnızca yeni kapanmış mumla sinyalini günceller. TP/STOP sonrası aynı mumda tekrar giriş yapmaz, sonraki yeni mumda LONG/SHORT fırsatlarını yeniden sıralar. Bu henüz 7/24 sunucu botu değildir.</div>
     </section>
     <section className="detail-layout">
       <div className="panel main-panel"><div className="section-heading compact"><div><div className="eyebrow">ASSET DETAIL / 5M</div><h2>{selectedSymbol.replace("USDT", "")}<span className="heading-muted"> / USDT</span></h2></div><span className="live-tag"><i className="pulse-dot" /> CLOSED CANDLES</span></div>
