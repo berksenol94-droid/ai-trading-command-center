@@ -11,7 +11,7 @@ function row(openTime) {
 
 test("backfills contract and mark candles in aligned pages plus funding settlements", async () => {
   const start = Math.floor((NOW - 24 * 60 * 60 * 1000) / STEP) * STEP;
-  const all = Array.from({ length: 5 }, (_, index) => row(start + index * STEP));
+  const all = Array.from({ length: 288 }, (_, index) => row(start + index * STEP));
   const batches = [];
   const calls = [];
   const report = await backfillFuturesMarketHistory({
@@ -19,7 +19,7 @@ test("backfills contract and mark candles in aligned pages plus funding settleme
       (batch.candles?.length || 0) + (batch.markCandles?.length || 0) + (batch.fundingRates?.length || 0); } },
     symbols: ["BTCUSDT"],
     days: 1,
-    pageLimit: 2,
+    pageLimit: 100,
     now: () => NOW,
     fetchImpl: async (url) => {
       const parsed = new URL(url);
@@ -31,15 +31,16 @@ test("backfills contract and mark candles in aligned pages plus funding settleme
         }] };
       }
       const from = Number(parsed.searchParams.get("startTime"));
-      const page = all.filter((item) => item[0] >= from).slice(0, 2);
+      const page = all.filter((item) => item[0] >= from).slice(0, 100);
       return { ok: true, json: async () => page };
     },
     logger: { info() {} }
   });
-  assert.equal(report.symbols.BTCUSDT.contractCandles, 5);
-  assert.equal(report.symbols.BTCUSDT.markPriceCandles, 5);
+  assert.equal(report.symbols.BTCUSDT.contractCandles, 288);
+  assert.equal(report.symbols.BTCUSDT.markPriceCandles, 288);
   assert.equal(report.symbols.BTCUSDT.fundingRecords, 1);
   assert.equal(batches.length, 4);
+  assert.equal(report.symbols.BTCUSDT.pages, 3);
   assert.ok(calls.includes("/fapi/v1/markPriceKlines"));
 });
 
@@ -58,4 +59,23 @@ test("fails closed when contract and mark-price histories are misaligned", async
     },
     logger: { info() {} }
   }), /not aligned/);
+});
+
+test("rejects a Futures backfill with less than 99.5 percent closed candle coverage", async () => {
+  const start = Math.floor((NOW - 24 * 60 * 60 * 1000) / STEP) * STEP;
+  const incomplete = Array.from({ length: 286 }, (_, index) => row(start + index * STEP));
+  await assert.rejects(() => backfillFuturesMarketHistory({
+    store: { async saveFuturesMarketBatch() { return 572; } },
+    symbols: ["BTCUSDT"],
+    days: 1,
+    pageLimit: 1000,
+    now: () => NOW,
+    fetchImpl: async (url) => {
+      if (url.pathname.endsWith("/fundingRate")) return { ok: true, json: async () => [{
+        symbol: "BTCUSDT", fundingTime: start + 1, fundingRate: "0.0001", markPrice: "100"
+      }] };
+      return { ok: true, json: async () => incomplete };
+    },
+    logger: { info() {} }
+  }), /coverage below 99.5%/);
 });
