@@ -278,3 +278,17 @@ test("spot paper mode rejects SHORT signals even if supplied by a caller", () =>
   assert.equal(next.positions.length, 0);
   assert.equal(next.trades.length, 0);
 });
+
+
+test("open spot inventory does not appear as realized loss", () => {
+  const now = Date.now();
+  const state = createPaperState({ startingBalance: 100 });
+  state.enabled = true;
+  const opened = processPaperSnapshot(state, [market("BTCUSDT", 100, now)], [signal()], now);
+  const metrics = getPaperMetrics(opened);
+  assert.equal(metrics.realizedPnl, 0);
+  assert.ok(metrics.balance < 100);
+  assert.ok(metrics.equity < 100);
+  const closed = closePaperPosition(opened, "BTCUSDT", 101);
+  assert.equal(getPaperMetrics(closed).realizedPnl, closed.trades[0].netPnl);
+});
