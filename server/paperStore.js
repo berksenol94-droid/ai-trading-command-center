@@ -112,10 +112,10 @@ export function createPaperStore(db) {
       }
       if (!Array.isArray(state.events)) throw new Error("Events must be an array.");
       await ensureSchema();
-      const client = typeof db.connect === "function" ? await db.connect() : db;
-      const transactional = client !== db;
+      const ownsClient = typeof db.connect === "function";
+      const client = ownsClient ? await db.connect() : db;
       try {
-        if (transactional) await client.query("BEGIN");
+        await client.query("BEGIN");
         const saved = await client.query(
           "INSERT INTO paper_state (id, state, updated_at) VALUES (1, $1::jsonb, NOW()) ON CONFLICT (id) DO UPDATE SET state = EXCLUDED.state, updated_at = NOW() RETURNING state, updated_at",
           [JSON.stringify(state)]
@@ -127,15 +127,13 @@ export function createPaperStore(db) {
             [event.id, event.type, typeof event.symbol === "string" ? event.symbol : null, JSON.stringify(event), normalizeEventTimestamp(event)]
           );
         }
-        if (transactional) await client.query("COMMIT");
+        await client.query("COMMIT");
         return saved.rows?.[0] || null;
       } catch (error) {
-        if (transactional) {
-          try { await client.query("ROLLBACK"); } catch {}
-        }
+        try { await client.query("ROLLBACK"); } catch {}
         throw error;
       } finally {
-        if (transactional) client.release();
+        if (ownsClient) client.release();
       }
     },
     async appendEvents(events) {
