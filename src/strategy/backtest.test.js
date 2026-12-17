@@ -428,7 +428,7 @@ test("Futures paper backtest requires mark candles and liquidates from mark-pric
     ...item,
     volume: undefined,
     source: "BINANCE_USDM_MARK_PRICE",
-    low: index === 2 ? 60 : item.low
+    low: index === 2 ? 40 : item.low
   }));
   const evaluator = (market) => ({
     symbol: market.symbol,
