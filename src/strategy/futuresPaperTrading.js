@@ -118,9 +118,20 @@ function applyExit(state, position, quantity, rawPrice, reason, candleTime) {
     trade.fundingPaid = round(position.fundingPaid || 0, 8);
     trade.exitPrice = round(adverse, 8);
     trade.exitReason = reason;
-    trade.closedAt = new Date(candleTime).toISOString();
     trade.status = position.remainingQty <= 1e-10 ? "CLOSED" : "OPEN";
     trade.marginReturned = round((trade.marginReturned || 0) + marginRelease, 8);
+    trade.partialExits = Array.isArray(trade.partialExits) ? trade.partialExits : [];
+    trade.partialExits.push({
+      at: new Date(candleTime).toISOString(),
+      reason,
+      quantity: round(quantity, 10),
+      executionPrice: round(adverse, 8),
+      grossPnl: round(gross, 8),
+      fee: round(fee, 8),
+      netPnl: round(net, 8),
+      marginReturned: round(marginRelease, 8)
+    });
+    if (trade.status === "CLOSED") trade.closedAt = new Date(candleTime).toISOString();
   }
   if (position.remainingQty <= 1e-10) {
     state.positions = state.positions.filter((item) => item.id !== position.id);
