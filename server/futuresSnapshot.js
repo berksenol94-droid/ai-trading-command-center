@@ -1,5 +1,5 @@
 import { calculateIndicators } from "./indicators.js";
-import { FUTURES_SYMBOLS, fetchPublicFuturesJson, parseFuturesMarkPrice, parseClosedFuturesMarkCandles, parseFuturesFundingRates } from "./futuresMarket.js";
+import { FUTURES_SYMBOLS, fetchPublicFuturesJson, parseFuturesMarkPrice, parseClosedFuturesMarkCandles, parseFuturesFundingRates, parseFuturesExchangeFilters } from "./futuresMarket.js";
 
 const TIMEFRAMES = Object.freeze(["5m", "15m", "1h", "4h", "1d"]);
 const INTERVAL_MS = Object.freeze({
@@ -41,6 +41,10 @@ function parseClosedTimeframe(rows, symbol, timeframe, now) {
 
 export async function buildFuturesMarketSnapshot({ fetchImpl = fetch, now = Date.now } = {}) {
   const capturedAt = now();
+  const exchangeInfo = await fetchPublicFuturesJson("/fapi/v1/exchangeInfo", {}, fetchImpl);
+  const filtersBySymbol = Object.fromEntries(FUTURES_SYMBOLS.map((symbol) => [
+    symbol, parseFuturesExchangeFilters(exchangeInfo, symbol)
+  ]));
   const markets = await Promise.all(FUTURES_SYMBOLS.map(async (symbol) => {
     const [frameResults, markPayload, markKlineRows, fundingRows] = await Promise.all([
       Promise.all(TIMEFRAMES.map(async (timeframe) => {
@@ -68,6 +72,7 @@ export async function buildFuturesMarketSnapshot({ fetchImpl = fetch, now = Date
     };
     return {
       symbol,
+      filters: filtersBySymbol[symbol],
       price: mark.markPrice,
       markPrice: mark.markPrice,
       markObservedAt: mark.observedAt,
