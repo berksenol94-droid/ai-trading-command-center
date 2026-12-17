@@ -100,7 +100,11 @@ function loadInitialState() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORE_KEY) || "null");
     if (saved?.product === "BINANCE_USDM_FUTURES" && saved?.mode === "PAPER_ONLY"
-      && Array.isArray(saved.positions) && Array.isArray(saved.trades)) return saved;
+      && Array.isArray(saved.positions) && Array.isArray(saved.trades)) {
+      // A page reload must never silently resume automated virtual entries.
+      saved.enabled = false;
+      return saved;
+    }
   } catch {}
   return createFuturesPaperState();
 }
