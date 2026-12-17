@@ -1,51 +1,55 @@
 # Binance USDⓈ-M Futures Paper Simulation
 
-## Product direction
+## Product boundary
 
-The active development direction is a Futures research and paper-simulation workflow, not a Spot-only strategy. The Spot implementation remains legacy code. A separate Futures paper desk is now mounted in the dashboard; its automated strategy and historical backtest integrations remain incomplete.
+The active product direction is Binance USDⓈ-M Futures paper research, not Spot. The dashboard contains a separate Futures paper desk and ledger. Legacy Spot code remains in the repository but is not the active strategy target.
 
-## Hard safety boundary
+- PAPER_ONLY simulation; no authenticated trading endpoints.
+- No real order placement, cancellation, modification, leverage changes, transfers or withdrawals.
+- Public market data and deterministic local historical fixtures only.
+- 5x hard leverage cap, ISOLATED margin, LONG and SHORT.
+- Paper automation defaults OFF and is forced OFF after a page reload.
+- A backtest or paper result is not a prediction or evidence of future profitability.
 
-- Paper-only. All balances, positions, fills, fees, funding settlements and liquidations are simulated.
-- Use public Binance USDⓈ-M market data and deterministic local fixtures only.
-- Do not configure or call authenticated trading endpoints.
-- Do not submit, cancel or modify real orders; do not change account leverage or margin mode.
-- Do not transfer funds or withdraw.
-- A successful paper test is not authorization for live trading.
+## Live-market paper desk
 
-## Current simulator module
+`src/FuturesPaperDesk.jsx` uses public Binance USDⓈ-M market data for BTCUSDT, ETHUSDT, SOLUSDT and WIFUSDT. It reads exchange filters, mark prices, order book, klines and funding data; calculates EMA, RSI, MACD, ATR and VWAP on closed 5m/15m/1h/4h candles; and routes experimental LONG/SHORT signals to `src/strategy/futuresPaperTrading.js`.
 
-`src/strategy/futuresPaperTrading.js` is an isolated-margin paper ledger independent of the legacy Spot ledger.
+The simulator requires fresh bid/ask data and valid exchange quantity/notional filters. It models isolated collateral, fees, slippage, funding, stop loss, partial TP1, TP2, and approximate liquidation. Contract-specific maintenance-margin tiers and mark-price liquidation reconstruction are not fully modeled; liquidation values are research approximations.
 
-- Virtual starting balance: 100 USDT by default.
-- Default leverage: 5x; hard cap: 5x.
-- Margin mode: ISOLATED.
-- Supports LONG and SHORT.
-- Position sizing uses a stop-risk budget and available isolated margin.
-- Requires fresh bid/ask data, a mark price, and valid quantity/notional filters.
-- Models entry/exit fee, adverse slippage, funding settlements, partial take-profit, stop loss and liquidation.
-- Estimates a liquidation price from isolated wallet, position size and maintenance/liquidation fee assumptions.
-- The simulator starts disabled; a user-facing control must explicitly enable paper processing.
-- This module is not yet wired into the dashboard or historical Futures backtest. Do not describe the full app as Futures-ready until those integrations and end-to-end tests are complete.
+## Historical Futures backtest
 
-## Accounting
+`src/strategy/futuresBacktest.js` is a separate deterministic USDⓈ-M Futures historical paper engine. It accepts caller-supplied OHLC candles, timestamped signals and funding rows; it does not fetch data or submit orders.
 
-- Free balance is reduced by initial margin and entry fee when a paper position opens.
-- Isolated wallet tracks reserved margin, entry fee and funding cashflows.
-- Unrealized PnL is calculated from mark price, not last trade price.
-- On close, remaining isolated collateral and realized PnL are returned to free balance, net of exit fee.
-- Funding is charged to LONG when the funding rate is positive and credited to SHORT; the inverse applies for negative funding.
-- Liquidation uses a conservative maintenance-margin plus liquidation-fee threshold. The estimate is a research approximation and must be checked against Binance's current contract-specific risk brackets before any live-use discussion.
+- Signals are timestamped at a completed candle close; entry is no earlier than the next candle open.
+- Supports isolated-margin LONG and SHORT, with leverage clamped to 5x.
+- Position sizing uses an equity risk budget and available isolated collateral.
+- Models entry/exit fees, adverse slippage, spread proxy and funding settlements.
+- Intrabar ambiguity is handled conservatively: liquidation first, then stop, then target.
+- Includes return, drawdown, win rate, profit factor, expectancy, fees, funding and separate LONG/SHORT statistics.
+- Remaining positions are marked out at the final available close.
+- The engine is a library with deterministic tests; a historical data acquisition workflow, dashboard controls, and Futures walk-forward runner are not yet integrated.
 
-## Validation gates before any live-trading discussion
+Input contract:
+- `candlesBySymbol`: symbol-to-array map with `openTime`, `closeTime`, `open`, `high`, `low`, `close`.
+- `signalsBySymbol`: symbol-to-array map with `signalCandleCloseTime`, `decision` (LONG/SHORT), and `tradePlan.stop` / `tradePlan.target2`.
+- `fundingBySymbol`: symbol-to-array map with `fundingTime`, `fundingRate`, optional `markPrice`.
 
-1. Integrate the simulator into the dashboard with a clearly visible PAPER badge and a separate Futures ledger key.
-2. Fetch Binance USDⓈ-M public mark price, depth, exchangeInfo, klines, funding rate/time and leverage-bracket metadata where publicly available.
-3. Implement contract-specific tick size, step size, minimum quantity and notional validation.
-4. Add realistic funding-time alignment, mark-price candle liquidation checks, maintenance-margin tiers, partial-close accounting and gap/slippage behavior.
-5. Add Futures historical backtests and chronological walk-forward validation using only data available at each decision timestamp.
-6. Verify accounting invariants, liquidation edge cases, stale-data fail-closed behavior, restart persistence and duplicate event idempotency.
-7. Run the complete test suite and production build. Record exact results; never infer that checks passed.
-8. Keep live execution absent until a separate explicit product and safety decision is made.
+## Validation status and remaining gates
 
-A backtest or paper result does not prove future profitability or guarantee any win rate.
+1. Run the full test suite and production build on every change.
+2. Add historical USDⓈ-M candle/funding acquisition with pagination, coverage checks, deduplication and timestamp validation.
+3. Add a reproducible strategy-to-signal adapter that calculates indicators only from data available at each decision timestamp.
+4. Add contract-specific maintenance-margin brackets, mark-price liquidation series, tick/step/min-notional filters and realistic gap fills.
+5. Add Futures walk-forward folds and unseen out-of-sample reports, separately for LONG and SHORT.
+6. Validate restart persistence, accounting invariants, stale-data fail-closed behavior and duplicate-event idempotency.
+7. Keep live execution absent unless a separate explicit product and safety decision is made.
+
+## Local validation
+
+- Node.js 22+
+- `npm install`
+- `npm test`
+- `npm run build`
+
+No private Binance API key is needed for this paper-only workflow. Never place credentials in source code, GitHub or chat.
