@@ -52,7 +52,8 @@ export async function loadStoredSpotCandles({
     const payload = await response.json();
     if (payload?.symbol !== symbol || payload?.timeframe !== "5m" ||
         payload?.source !== "BINANCE_SPOT" || !Array.isArray(payload?.candles) ||
-        payload.candles.some((candle) => candle.symbol !== symbol || !validCandle(candle))) {
+        payload.candles.some((candle) => candle.symbol !== symbol || !validCandle(candle) ||
+          candle.openTime < fromTime || candle.openTime > toTime)) {
       throw new Error("Stored Spot candle response failed validation for " + symbol + ".");
     }
     const candles = [...payload.candles].sort((a, b) => a.openTime - b.openTime);
