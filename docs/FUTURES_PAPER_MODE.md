@@ -21,7 +21,7 @@ The simulator requires fresh bid/ask data and valid exchange quantity/notional f
 
 `src/strategy/futuresBacktest.js` is a separate deterministic USDⓈ-M Futures historical paper engine. It accepts caller-supplied OHLC candles, timestamped signals and funding rows; it does not fetch data or submit orders.
 
-- Signals are timestamped at a completed candle close; entry is no earlier than the next candle open.
+- Signals are timestamped at a completed candle close; entry is no earlier than the next candle open, and that entry candle's OHLC is evaluated for exits.
 - Supports isolated-margin LONG and SHORT, with leverage clamped to 5x.
 - Position sizing uses an equity risk budget and available isolated collateral.
 - Models entry/exit fees, adverse slippage, spread proxy and funding settlements.
