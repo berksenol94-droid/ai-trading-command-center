@@ -65,7 +65,7 @@ async function fetchHistoricalCandles(symbol, startTime, endTime) {
     url.searchParams.set("interval", "5m");
     url.searchParams.set("startTime", String(cursor));
     url.searchParams.set("endTime", String(endTime));
-    url.searchParams.set("limit", "1500");
+    url.searchParams.set("limit", "1000");
     const response = await fetch(url);
     if (!response.ok) throw new Error("Binance geçmiş veri " + symbol + " HTTP " + response.status);
     const rows = await response.json();
@@ -82,7 +82,7 @@ async function fetchHistoricalCandles(symbol, startTime, endTime) {
     if (!(next > cursor)) throw new Error(symbol + " geçmiş veri sayfalamasında ilerleme olmadı.");
     cursor = next;
     pages += 1;
-    if (rows.length < 1500) break;
+    if (rows.length < 1000) break;
   }
   if (pages >= 20 && cursor <= endTime) throw new Error(symbol + " geçmiş veri indirme sayfa sınırına ulaştı.");
   const unique = new Map(candles.map((candle) => [candle.openTime, candle]));
