@@ -203,6 +203,18 @@ export function runBacktest({
   if (spotMode && (settings.allowShort !== false || settings.maxLeverage !== 1 || settings.positionSizingMode === "FIXED_PER_POSITION_LEVERAGE")) {
     throw new Error("Spot backtest requires LONG-only and maxLeverage=1.");
   }
+  if (futuresMode) {
+    const effectiveLeverage = settings.targetLeverage ?? settings.maxLeverage;
+    if (!finite(settings.maxLeverage) || settings.maxLeverage < 1 || settings.maxLeverage > 125 ||
+        !finite(effectiveLeverage) || effectiveLeverage < 1 || effectiveLeverage > settings.maxLeverage ||
+        !finite(settings.maintenanceMarginRate ?? 0.005) ||
+        (settings.maintenanceMarginRate ?? 0.005) < 0 ||
+        !finite(settings.liquidationFeeRate ?? 0.005) ||
+        (settings.liquidationFeeRate ?? 0.005) < 0 ||
+        (settings.maintenanceMarginRate ?? 0.005) + (settings.liquidationFeeRate ?? 0.005) >= 1) {
+      throw new Error("Futures leverage or liquidation assumptions are invalid.");
+    }
+  }
   if (!(settings.startingBalance > 0) || !(settings.riskPerTrade > 0) ||
       !(settings.maxLeverage > 0) || !(settings.feeRate >= 0) ||
       !(settings.spreadRate >= 0) || !(settings.slippageRate >= 0)) {
