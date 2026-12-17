@@ -18,6 +18,7 @@ function market({ time = NOW, markPrice = 100, markLow = 99, contractLow = 99.5 
     price: markPrice,
     markPrice,
     markObservedAt: time,
+    filters: { minQty: 0.001, maxQty: 1000, stepSize: 0.001, minNotional: 5, tickSize: 0.01 },
     funding: [],
     candles: [{
       symbol: "BTCUSDT", timeframe: "5m", openTime, closeTime,
@@ -148,4 +149,28 @@ test("pauses an open Futures paper position when mark-price candles are stale", 
   assert.equal(paused.enabled, false);
   assert.equal(paused.positions[0].dataGapPaused, true);
   assert.ok(paused.events.some((event) => event.type === "DATA_GAP_PAUSE"));
+});
+
+test("applies Futures market lot step and rejects below-minimum notional", () => {
+  const state = createFuturesPaperState({ startingBalance: 100, leverage: 5, maxLeverage: 5 });
+  state.enabled = true;
+  const adjusted = market();
+  adjusted.filters = { minQty: 0.01, maxQty: 100, stepSize: 0.01, minNotional: 5, tickSize: 0.1 };
+  const opened = processFuturesPaperSnapshot(state, [adjusted], [longSignal()], NOW);
+  assert.equal(opened.positions.length, 1);
+  assert.equal(opened.positions[0].remainingQty * 100 % 1, 0);
+  const rejectedState = createFuturesPaperState({ startingBalance: 100, leverage: 5, maxLeverage: 5 });
+  rejectedState.enabled = true;
+  adjusted.filters.minNotional = 100000;
+  const rejected = processFuturesPaperSnapshot(rejectedState, [adjusted], [longSignal()], NOW);
+  assert.equal(rejected.positions.length, 0);
+});
+
+test("fails closed when active Futures market filters are missing", () => {
+  const state = createFuturesPaperState({ startingBalance: 100 });
+  state.enabled = true;
+  const withoutFilters = market();
+  delete withoutFilters.filters;
+  const next = processFuturesPaperSnapshot(state, [withoutFilters], [longSignal()], NOW);
+  assert.equal(next.positions.length, 0);
 });
