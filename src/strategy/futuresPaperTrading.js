@@ -338,6 +338,8 @@ export function processFuturesPaperSnapshot(previousState, markets, signals, now
     const market = marketBySymbol[position.symbol];
     if (market) updatePosition(state, position, market, now);
   }
+  const hasPausedPosition = state.positions.some((position) => position.dataGapPaused);
+  if (hasPausedPosition) state.enabled = false;
 
   const prices = Object.fromEntries(markets.map((market) => [
     market.symbol, Number(market.markPrice ?? market.price)
@@ -350,7 +352,7 @@ export function processFuturesPaperSnapshot(previousState, markets, signals, now
       equity: metrics.equity, dayStartEquity: state.dayStartEquity
     });
   }
-  if (state.enabled && !dailyLocked) {
+  if (state.enabled && !dailyLocked && !hasPausedPosition) {
     for (const market of markets) {
       const signal = signals.find((item) => item.symbol === market.symbol);
       const candle = market.candles?.at(-1);
