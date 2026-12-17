@@ -6,6 +6,7 @@ import { createFuturesPaperState, getFuturesPaperMetrics, processFuturesPaperSna
 import { parseSpotSymbolFilters } from "./strategy/spotFilters.js";
 import { runBacktest as runHistoricalBacktest, DAY_MS } from "./strategy/backtest.js";
 import { createLatestWriteQueue } from "./strategy/latestWriteQueue.js";
+import { runStoredFuturesWalkForward } from "./strategy/storedFuturesWalkForward.js";
 
 const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"];
 const BACKTEST_SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
@@ -260,7 +261,7 @@ function App() {
     }
   }, []);
   useEffect(() => {
-    try { localStorage.setItem("ai-trading-paper-spot-v2", JSON.stringify(paperState)); setPaperStorageError(""); }
+    try { localStorage.setItem("ai-trading-paper-futures-v1", JSON.stringify(paperState)); setPaperStorageError(""); }
     catch { setPaperStorageError("Tarayıcı depolaması kullanılamıyor. Güvenlik için yeni paper işlemleri devre dışı bırakılmalıdır."); }
     if (!paperRemoteReady.current) return;
     paperRemoteWriter.current.enqueue(paperState);
@@ -388,48 +389,27 @@ function App() {
   const togglePaper = () => setPaperState((previous) => ({ ...previous, enabled: !previous.enabled }));
   const resetPaper = () => { if (window.confirm("Sanal Futures bakiye, açık pozisyonlar ve işlem geçmişi sıfırlansın mı?")) setPaperState(createFuturesPaperState()); };
   const executeHistoricalBacktest = async () => {
-    setBacktestLoading(true); setBacktestError(""); setBacktestResult(null); setDerivativesBacktestResult(null);
+    setBacktestLoading(true);
+    setBacktestError("");
+    setBacktestResult(null);
+    setDerivativesBacktestResult(null);
     try {
-      const now = Date.now();
       const intervalMs = 5 * 60 * 1000;
-      const testStart = Math.floor((now - 30 * DAY_MS) / intervalMs) * intervalMs;
-      const downloadStart = Math.floor((testStart - 15 * DAY_MS) / intervalMs) * intervalMs;
-      const endTime = now - 1;
-      const entries = await Promise.all(BACKTEST_SYMBOLS.map(async (symbol) => [
-        symbol,
-        await fetchHistoricalCandles(symbol, downloadStart, endTime)
-      ]));
-      const candlesBySymbol = Object.fromEntries(entries);
-      const expectedBars = Math.floor((endTime - downloadStart) / intervalMs) + 1;
-      const downloadedCandles = Object.fromEntries(entries.map(([symbol, items]) => [symbol, items.length]));
-      const dataQuality = Object.fromEntries(entries.map(([symbol, items]) => {
-        const unique = new Map(items.map((item) => [item.openTime, item]));
-        const sorted = [...unique.values()].sort((a,b)=>a.openTime-b.openTime);
-        let missingBars = 0;
-        for(let i=1;i<sorted.length;i++) missingBars += Math.max(0,Math.round((sorted[i].openTime-sorted[i-1].openTime)/intervalMs)-1);
-        const coveragePct = Number((sorted.length / expectedBars * 100).toFixed(3));
-        return [symbol,{uniqueCandles:sorted.length,missingBars,coveragePct}];
-      }));
-      if (Object.values(dataQuality).some((item) => item.coveragePct < 99.5)) {
-        throw new Error("Spot mum verisi kapsaması %99,5 altında; backtest güvenilirlik için durduruldu: " + JSON.stringify(dataQuality));
-      }
-      const baseline = runHistoricalBacktest({
-        candlesBySymbol,
-        startTime: testStart,
+      const endTime = Math.floor(Date.now() / intervalMs) * intervalMs - 1;
+      const startTime = endTime + 1 - 105 * DAY_MS;
+      const report = await runStoredFuturesWalkForward({
+        startTime,
         endTime,
-        settings: { marketType: "SPOT", startingBalance: 100, maxLeverage: 1, allowShort: false }
+        warmupDays: 15,
+        testDays: 30,
+        stepDays: 30
       });
-      setBacktestResult({
-        ...baseline,
-        dataSource: "Binance Spot · 5m candles · LONG-only · no leverage",
-        downloadedCandles,
-        dataQuality,
-        assumptions: { market: "SPOT", leverage: 1, allowShort: false, warmupDays: 15, testDays: 30 }
-      });
-      setDerivativesBacktestResult(null);
-      setLeverageComparisonResults(null);
+      setBacktestResult(report);
     } catch (err) {
-      setBacktestError(err.message || "Geçmiş spot veri simülasyonu başarısız.");
+      const message = err.status === 401
+        ? "Önce Paper sunucu kaydına bağlanmalısın. Futures geçmiş verileri yetkili oturumla okunur."
+        : err.message || "Futures walk-forward simülasyonu başarısız.";
+      setBacktestError(message);
     } finally {
       setBacktestLoading(false);
     }
@@ -555,76 +535,26 @@ function App() {
       {selectedSignal.tradePlan && <div className="plan-grid"><Metric label="REFERANS GİRİŞ" value={currency(selectedSignal.tradePlan.entry, 2)} /><Metric label="STOP REFERANSI" value={currency(selectedSignal.tradePlan.stop, 2)} /><Metric label="HEDEF 1" value={currency(selectedSignal.tradePlan.target1, 2)} /><Metric label="HEDEF 2" value={currency(selectedSignal.tradePlan.target2, 2)} /></div>}
     </section>}
     <section className="panel backtest-panel">
-      <div className="section-heading"><div><div className="eyebrow">HISTORICAL STRATEGY VALIDATION</div><h2>Tarihsel Spot doğrulama</h2></div><span className="decision-chip signal-wait">SADECE SANAL TEST</span></div>
-      <p className="paper-safety-note">Binance Spot 5 dakikalık mumları kullanılır. Strateji yalnızca LONG spot pozisyon açar; kaldıraç ve SHORT yoktur. 15 günlük indikatör ısınması ve 30 günlük test dönemi uygulanır. Sinyal kapanmış mumda hesaplanır, giriş sonraki mum açılışında simüle edilir. Komisyon ve kayma varsayımları maliyete eklenir; veri kapsaması %99,5 altında kalırsa test durdurulur.</p>
-      <div className="paper-toolbar"><div><strong>Test aralığı: Son 30 gün Spot verisi</strong><small>15 günlük indikatör ısınması + 30 günlük test. Gerçek emir gönderilmez.</small></div><div className="paper-actions"><button className="primary-button" onClick={executeHistoricalBacktest} disabled={backtestLoading}>{backtestLoading ? "Geçmiş veriler alınıyor ve test ediliyor…" : "30 günlük Spot backtest çalıştır"}</button></div></div>
+      <div className="section-heading"><div><div className="eyebrow">FUTURES HISTORICAL VALIDATION</div><h2>USDT-M Futures walk-forward doğrulama</h2></div><span className="decision-chip signal-wait">SADECE SANAL TEST</span></div>
+      <p className="paper-safety-note">Binance USDⓈ-M Futures sözleşme mumları, ayrı mark-price mumları ve funding geçmişi kullanılır. Long ve Short simüle edilir; kaldıraç varsayılan 5x, işlem riski %0,5 ve günlük kayıp kilidi %1,5'tir. Her fold için sözleşme/mark verisi en az %99,5 kapsama ve funding kaydı gereklidir. Gerçek emir gönderilmez.</p>
+      <div className="paper-toolbar"><div><strong>Test aralığı: 105 gün Futures verisi</strong><small>15 günlük ısınma + üç ayrı 30 günlük out-of-sample dönem. Önce Paper sunucu kaydına bağlanmalı ve Futures veri toplayıcısı çalışıyor olmalı.</small></div><div className="paper-actions"><button className="primary-button" onClick={executeHistoricalBacktest} disabled={backtestLoading}>{backtestLoading ? "Futures verileri yükleniyor ve test ediliyor…" : "Futures walk-forward çalıştır"}</button></div></div>
       {backtestError && <div className="alert error-alert">{backtestError}</div>}
-      {backtestLoading && <div className="notice">BTC, ETH ve SOL için Binance Spot 5 dakikalık mumlar indiriliyor; veri kalitesi kontrol ediliyor ve LONG-only test çalıştırılıyor. Sekmeyi kapatmayın.</div>}
+      {backtestLoading && <div className="notice">BTC, ETH, SOL ve WIF için sözleşme mumları, mark-price mumları ve funding geçmişi kontrol ediliyor. Eksik veri varsa test güvenlik için durdurulur.</div>}
       {backtestResult && <>
-        <div className="analysis-meta">{backtestResult.dataSource} · {dateLabel(backtestResult.period.start)} – {dateLabel(backtestResult.period.end)} · Her varlıkta {backtestResult.period.candlesPerSymbol.toLocaleString("tr-TR")} ortak mum</div>
-        <div className="analysis-meta">Spot varsayımları: {backtestResult.assumptions?.market} · Kaldıraç {backtestResult.assumptions?.leverage}x · SHORT {backtestResult.assumptions?.allowShort ? "açık" : "kapalı"} · Mum kapsaması: {Object.entries(backtestResult.dataQuality || {}).map(([symbol, item]) => symbol.replace("USDT", "") + " " + item.coveragePct + "% (eksik " + item.missingBars + ")").join(" | ")}</div>
-        {derivativesBacktestResult && <div className="model-comparison-section">
-          <div className="paper-subheading"><strong>Strateji karşılaştırması</strong><span>Aynı fiyat verisi · aynı risk · aynı maliyet</span></div>
-          <div className="model-comparison">
-            <div className="model-result">
-              <div className="model-result-title">A · Teknik temel strateji</div>
-              <div className="model-result-grid">
-                <Metric label="TEST SONU BAKİYE" value={currency(backtestResult.metrics.endingBalance, 2) + " USDT"} />
-                <Metric label="NET PNL" value={(backtestResult.metrics.netPnl >= 0 ? "+" : "") + currency(backtestResult.metrics.netPnl, 2) + " USDT"} />
-                <Metric label="PROFIT FACTOR" value={currency(backtestResult.metrics.profitFactor, 2)} />
-                <Metric label="MAKS. DÜŞÜŞ" value={currency(backtestResult.metrics.maxDrawdownPct, 2) + "%"} />
-                <Metric label="İŞLEM" value={String(backtestResult.metrics.totalTrades)} />
-                <Metric label="KAZANMA" value={currency(backtestResult.metrics.winRatePct, 1) + "%"} />
-              </div>
-            </div>
-            <div className="model-result enhanced-result">
-              <div className="model-result-title">B · Türev + kalabalık taraf filtresi</div>
-              <div className="model-result-grid">
-                <Metric label="TEST SONU BAKİYE" value={currency(derivativesBacktestResult.metrics.endingBalance, 2) + " USDT"} />
-                <Metric label="NET PNL" value={(derivativesBacktestResult.metrics.netPnl >= 0 ? "+" : "") + currency(derivativesBacktestResult.metrics.netPnl, 2) + " USDT"} />
-                <Metric label="PROFIT FACTOR" value={currency(derivativesBacktestResult.metrics.profitFactor, 2)} />
-                <Metric label="MAKS. DÜŞÜŞ" value={currency(derivativesBacktestResult.metrics.maxDrawdownPct, 2) + "%"} />
-                <Metric label="İŞLEM" value={String(derivativesBacktestResult.metrics.totalTrades)} />
-                <Metric label="KAZANMA" value={currency(derivativesBacktestResult.metrics.winRatePct, 1) + "%"} />
-              </div>
-              <div className="model-diagnostics">
-                <span>Teknik aday: <b>{derivativesBacktestResult.metrics.signalDiagnostics.technicalCandidates}</b></span>
-                <span>Türev teyidi: <b className="positive">{derivativesBacktestResult.metrics.signalDiagnostics.derivativesConfirmed}</b></span>
-                <span>Filtrelenen: <b>{derivativesBacktestResult.metrics.signalDiagnostics.derivativesFiltered}</b></span>
-                <span>Eksik veri: <b>{derivativesBacktestResult.metrics.signalDiagnostics.derivativesDataIncomplete}</b></span>
-              </div>
-            </div>
-          </div>
-          <div className="paper-safety-note">B modeli, 2 saatlik tarihsel açık pozisyon, taker alım/satım hacmi ve global long/short hesap oranını; fonlama geçmişini de ek teyit olarak kullanır. Tüm veriler karar mumunun kapanışında mevcut olan son kayıttan alınır. Bu bir gerçek likidasyon fiyat haritası değildir; kalabalık taraf için tarihsel bir vekil (proxy) filtredir.</div>
-        </div>}
+        <div className="analysis-meta">{backtestResult.market} · {backtestResult.timeframe} · {backtestResult.folds.length} out-of-sample fold · Minimum veri kapsaması {backtestResult.minimumCoveragePct}%</div>
         <div className="paper-metrics">
-          <Metric label="BAŞLANGIÇ" value={currency(backtestResult.metrics.startingBalance, 2) + " USDT"} />
-          <Metric label="TEST SONU BAKİYE" value={currency(backtestResult.metrics.endingBalance, 2) + " USDT"} />
-          <Metric label="NET PNL" value={(backtestResult.metrics.netPnl >= 0 ? "+" : "") + currency(backtestResult.metrics.netPnl, 2) + " USDT"} />
-          <Metric label="GETİRİ" value={currency(backtestResult.metrics.returnPct, 2) + "%"} />
-          <Metric label="MAKS. DÜŞÜŞ" value={currency(backtestResult.metrics.maxDrawdownPct, 2) + "%"} />
-          <Metric label="KAPANAN İŞLEM" value={String(backtestResult.metrics.totalTrades)} />
-          <Metric label="KAZANMA ORANI" value={currency(backtestResult.metrics.winRatePct, 1) + "%"} />
-          <Metric label="PROFIT FACTOR" value={backtestResult.metrics.profitFactor == null ? "—" : currency(backtestResult.metrics.profitFactor, 2)} />
-          <Metric label="İŞLEM BAŞI BEKLENTİ" value={(backtestResult.metrics.expectancyPerTrade >= 0 ? "+" : "") + currency(backtestResult.metrics.expectancyPerTrade, 3) + " USDT"} />
-          <Metric label="TOPLAM KOMİSYON" value={currency(backtestResult.metrics.estimatedFees, 3) + " USDT"} />
-          <Metric label="TAHMİNİ KAYMA" value={currency(backtestResult.metrics.estimatedSlippage, 3) + " USDT"} />
-          <Metric label="EN UZUN KAYIP SERİSİ" value={String(backtestResult.metrics.maxConsecutiveLosses)} />
+          <Metric label="POZİTİF DÖNEM" value={backtestResult.summary.positiveFolds + " / " + backtestResult.summary.foldCount} />
+          <Metric label="POZİTİF DÖNEM ORANI" value={currency(backtestResult.summary.positiveFoldRatePct, 1) + "%"} />
+          <Metric label="ORTALAMA GETİRİ" value={currency(backtestResult.summary.meanReturnPct, 2) + "%"} />
+          <Metric label="EN KÖTÜ DÖNEM" value={currency(backtestResult.summary.worstFoldReturnPct, 2) + "%"} />
+          <Metric label="ORT. MAKS. DÜŞÜŞ" value={currency(backtestResult.summary.meanMaxDrawdownPct, 2) + "%"} />
+          <Metric label="TOPLAM İŞLEM" value={String(backtestResult.summary.totalTrades)} />
         </div>
-        <div className="paper-subheading"><strong>Yön bazında sonuç</strong><span>LONG / SHORT</span></div>
-        <div className="paper-table-wrap"><table className="paper-table"><thead><tr><th>Yön</th><th>İşlem</th><th>Kazanma</th><th>Net PnL</th><th>Profit Factor</th></tr></thead><tbody>{Object.entries(backtestResult.metrics.bySide || {}).map(([side, item]) => <tr key={side}><td>{side}</td><td>{item.trades}</td><td>{currency(item.winRatePct, 1)}%</td><td className={item.netPnl >= 0 ? "positive" : "negative"}>{item.netPnl >= 0 ? "+" : ""}{currency(item.netPnl, 3)} USDT</td><td>{item.profitFactor == null ? "—" : currency(item.profitFactor, 2)}</td></tr>)}</tbody></table></div>
-        <div className="paper-subheading"><strong>Çıkış nedenleri</strong><span>Hangi durumda kapanıyor?</span></div>
-        <div className="paper-table-wrap"><table className="paper-table"><thead><tr><th>Çıkış türü</th><th>İşlem</th><th>Kazanma</th><th>Net PnL</th></tr></thead><tbody>{Object.entries(backtestResult.metrics.byExitReason || {}).map(([reason, item]) => <tr key={reason}><td>{reason}</td><td>{item.trades}</td><td>{currency(item.winRatePct, 1)}%</td><td className={item.netPnl >= 0 ? "positive" : "negative"}>{item.netPnl >= 0 ? "+" : ""}{currency(item.netPnl, 3)} USDT</td></tr>)}</tbody></table></div>
-        <div className="paper-subheading"><strong>Sinyal puanı analizi</strong><span>Mutlak skor aralıkları</span></div>
-        <div className="paper-table-wrap"><table className="paper-table"><thead><tr><th>Skor aralığı</th><th>İşlem</th><th>Kazanma</th><th>Net PnL</th><th>Profit Factor</th></tr></thead><tbody>{Object.entries(backtestResult.metrics.byScoreBand || {}).map(([band, item]) => <tr key={band}><td>{band}</td><td>{item.trades}</td><td>{currency(item.winRatePct, 1)}%</td><td className={item.netPnl >= 0 ? "positive" : "negative"}>{item.netPnl >= 0 ? "+" : ""}{currency(item.netPnl, 3)} USDT</td><td>{item.profitFactor == null ? "—" : currency(item.profitFactor, 2)}</td></tr>)}</tbody></table></div>
-        <div className="paper-safety-note">Ortalama işlem süresi: {currency(backtestResult.metrics.averageDurationMinutes, 1)} dakika. Risk hesabı giriş/stop kayması ve iki yönlü komisyonu içerir. Stop boşluğu varsa, çıkış mumunun daha kötü açılış fiyatından varsayılır.</div>
-        <div className="paper-subheading"><strong>Varlık bazında sonuç</strong><span>BTC / ETH / SOL</span></div>
-        <div className="paper-table-wrap"><table className="paper-table"><thead><tr><th>Varlık</th><th>İşlem</th><th>Kazanma</th><th>Net PnL</th></tr></thead><tbody>{Object.entries(backtestResult.metrics.perSymbol).map(([symbol, item]) => <tr key={symbol}><td>{symbol}</td><td>{item.trades}</td><td>{currency(item.winRatePct, 1)}%</td><td className={item.netPnl >= 0 ? "positive" : "negative"}>{item.netPnl >= 0 ? "+" : ""}{currency(item.netPnl, 3)} USDT</td></tr>)}</tbody></table></div>
-        <div className="paper-subheading"><strong>Son simülasyon işlemleri</strong><span>{backtestResult.trades.length} toplam kayıt</span></div>
-        {backtestResult.trades.length ? <div className="paper-table-wrap"><table className="paper-table"><thead><tr><th>Zaman</th><th>Varlık</th><th>Yön</th><th>Giriş</th><th>Çıkış</th><th>Net PnL</th><th>Çıkış</th></tr></thead><tbody>{backtestResult.trades.slice(0, 20).map((trade) => <tr key={trade.id}><td>{dateLabel(trade.openedAt)}</td><td>{trade.symbol}</td><td>{trade.side}</td><td>{currency(trade.entryPrice, 2)}</td><td>{currency(trade.exitPrice, 2)}</td><td className={trade.netPnl >= 0 ? "positive" : "negative"}>{trade.netPnl >= 0 ? "+" : ""}{currency(trade.netPnl, 3)}</td><td>{trade.exitReason}</td></tr>)}</tbody></table></div> : <div className="empty-state paper-empty">Bu aralıkta strateji işlem üretmedi.</div>}
-        <div className="paper-safety-note">İndirilen mum sayıları: {Object.entries(backtestResult.downloadedCandles).map(([symbol, count]) => symbol + " " + count.toLocaleString("tr-TR")).join(" · ")}. Bu geriye dönük testtir; gelecekteki performansı garanti etmez. Sonuç, stratejinin eşik ve maliyet varsayımlarına bağlıdır.</div>
+        <div className="paper-subheading"><strong>Out-of-sample dönemleri</strong><span>Her fold bağımsız testtir</span></div>
+        <div className="paper-table-wrap"><table className="paper-table"><thead><tr><th>Dönem</th><th>Başlangıç</th><th>Bitiş</th><th>Getiri</th><th>Max düşüş</th><th>İşlem</th><th>Kazanma</th><th>Profit factor</th></tr></thead><tbody>{backtestResult.folds.map((fold) => <tr key={fold.index}><td>{fold.index}</td><td>{dateLabel(fold.testStart)}</td><td>{dateLabel(fold.testEnd)}</td><td className={fold.metrics.returnPct >= 0 ? "positive" : "negative"}>{percent(fold.metrics.returnPct)}</td><td>{currency(fold.metrics.maxDrawdownPct, 2)}%</td><td>{fold.metrics.totalTrades}</td><td>{currency(fold.metrics.winRatePct, 1)}%</td><td>{fold.metrics.profitFactor == null ? "—" : currency(fold.metrics.profitFactor, 2)}</td></tr>)}</tbody></table></div>
+        <div className="paper-safety-note">Bu sonuçlar yalnızca geçmiş Futures verisi üzerinde sanal simülasyondur. Likidasyon hesabı yapılandırılabilir bakım marjı varsayımına dayanır; Binance'ın pozisyon kademelerine göre gerçek likidasyon fiyatını garanti etmez. Spread, kayma ve komisyon varsayımları sonucu etkiler.</div>
       </>}
-      {!backtestResult && !backtestLoading && !backtestError && <div className="empty-state paper-empty">Henüz geçmiş piyasa verisi üzerinde backtest çalıştırılmadı.</div>}
+      {!backtestResult && !backtestLoading && !backtestError && <div className="empty-state paper-empty">Henüz Futures geçmiş verisi üzerinde walk-forward testi çalıştırılmadı.</div>}
     </section>
     <section className="panel paper-panel">
       <div className="section-heading"><div><div className="eyebrow">SIMULATED EXECUTION ENGINE</div><h2>Paper trading masası</h2></div><span className="decision-chip signal-wait">GERÇEK PARA YOK</span></div>
