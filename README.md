@@ -1,8 +1,8 @@
 # AI Trading Command Center
 
-Free-first, spot-only crypto market analysis and paper-trading research dashboard.
+Futures paper-simulation research dashboard in active development. The existing dashboard still contains legacy Spot-only flows; see `docs/FUTURES_PAPER_MODE.md` for the current product direction and integration status.
 
-## Operating model
+## Active development direction\n\nThe current target is Binance USDⓈ-M Futures paper simulation with LONG/SHORT, isolated margin and a default 5x leverage cap. No real order execution is allowed. The isolated Futures simulator is being developed separately from the legacy Spot ledger and is not yet connected to the dashboard. Do not treat the current UI as Futures-ready until the integration and end-to-end validation gates in `docs/FUTURES_PAPER_MODE.md` are complete.\n\n## Legacy Spot operating model (not the active target)\n\n## Operating model
 
 - Market: Binance Spot public market data.
 - Strategy: LONG-only; no margin, no futures positions, no leverage.
