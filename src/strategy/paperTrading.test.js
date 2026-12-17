@@ -267,7 +267,7 @@ test("paper performance metrics report profit factor, expectancy and win/loss av
   assert.equal(metrics.profitFactor, 2);
   assert.equal(metrics.expectancy, 0.6667);
   assert.equal(metrics.averageWin, 2);
-  assert.equal(metrics.averageLoss, 2);
+  assert.equal(metrics.averageLoss, -2);
   assert.equal(metrics.bestTrade, 3);
   assert.equal(metrics.worstTrade, -2);
 });
