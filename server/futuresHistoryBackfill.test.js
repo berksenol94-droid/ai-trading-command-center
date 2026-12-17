@@ -50,7 +50,7 @@ test("fails closed when contract and mark-price histories are misaligned", async
     store: { async saveFuturesMarketBatch() { throw new Error("must not persist"); } },
     symbols: ["BTCUSDT"],
     days: 1,
-    pageLimit: 2,
+    pageLimit: 100,
     now: () => NOW,
     fetchImpl: async (url) => {
       if (url.pathname.endsWith("/fundingRate")) return { ok: true, json: async () => [] };
