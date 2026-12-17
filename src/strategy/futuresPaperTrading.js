@@ -191,7 +191,8 @@ export function openFuturesPaperPosition(stateInput, market, signal, now = Date.
     stop, target1, target2, target1Done: false,
     openedAt: new Date(now).toISOString(),
     liquidationPrice: null,
-    lastFundingTime: Number(market.fundingTime || 0)
+    lastFundingTime: Number(market.fundingTime || 0),
+    lastProcessedCandleCloseTime: Number(market.lastClosedCandle?.closeTime || 0)
   };
   position.liquidationPrice = estimateFuturesLiquidationPrice(position, state.settings.maintenanceMarginRate);
   state.freeBalance -= initialMargin + entryFee;
@@ -253,7 +254,10 @@ export function processFuturesPaperSnapshot(previous, markets, signals, now = Da
       continue;
     }
     const candle = market.lastClosedCandle;
-    if (candle && [candle.open, candle.high, candle.low, candle.close].every(Number.isFinite)) {
+    if (candle && Number(candle.closeTime) > Number(position.lastProcessedCandleCloseTime || 0)
+      && Number(candle.closeTime) <= now
+      && [candle.open, candle.high, candle.low, candle.close].every(Number.isFinite)) {
+      position.lastProcessedCandleCloseTime = Number(candle.closeTime);
       const long = position.side === "LONG";
       const stopHit = long ? candle.low <= position.stop : candle.high >= position.stop;
       const tp1Hit = !position.target1Done && (long ? candle.high >= position.target1 : candle.low <= position.target1);
