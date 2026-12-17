@@ -178,6 +178,31 @@ export function createPaperStore(db) {
         if (ownsClient) client.release();
       }
     },
+    async getMarketCandles({ symbol, fromTime, toTime, limit = 5000 } = {}) {
+      if (typeof symbol !== "string" || !/^[A-Z0-9]{3,20}$/.test(symbol) ||
+          !Number.isSafeInteger(fromTime) || !Number.isSafeInteger(toTime) ||
+          fromTime < 0 || toTime <= fromTime ||
+          !Number.isSafeInteger(limit) || limit < 1 || limit > 5000) {
+        throw new Error("Invalid market candle query.");
+      }
+      await ensureSchema();
+      const result = await db.query(
+        "SELECT symbol, timeframe, open_time, close_time, open, high, low, close, volume, source FROM market_candles WHERE symbol = $1 AND timeframe = '5m' AND open_time >= $2 AND open_time <= $3 ORDER BY open_time ASC LIMIT $4",
+        [symbol, fromTime, toTime, limit]
+      );
+      return (result.rows || []).map((row) => ({
+        symbol: row.symbol,
+        timeframe: row.timeframe,
+        openTime: Number(row.open_time),
+        closeTime: Number(row.close_time),
+        open: Number(row.open),
+        high: Number(row.high),
+        low: Number(row.low),
+        close: Number(row.close),
+        volume: Number(row.volume),
+        source: row.source
+      }));
+    },
     async appendEvents(events) {
       if (!Array.isArray(events)) throw new Error("Events must be an array.");
       await ensureSchema();
