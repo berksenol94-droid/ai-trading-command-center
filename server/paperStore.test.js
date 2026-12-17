@@ -310,7 +310,7 @@ test("Futures market batch rolls back all writes when one insert fails", async (
 
 test("Futures historical reads are bounded and normalize database numerics", async () => {
   const store = createPaperStore({ async query(sql, params) {
-    if (sql.startsWith("SELECT symbol,timeframe,open_time")) return { rows: [{
+    if (sql.startsWith("SELECT symbol,timeframe,open_time") && sql.includes("FROM futures_market_candles")) return { rows: [{
       symbol: "BTCUSDT", timeframe: "5m", open_time: "1800000000000",
       close_time: "1800000299999", open: "100", high: "102", low: "99",
       close: "101", volume: "10", quote_volume: "1000", trade_count: "5",
