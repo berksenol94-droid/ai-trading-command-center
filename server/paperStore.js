@@ -138,9 +138,8 @@ export function createPaperStore(db) {
     },
     async saveMarketCandles(candles) {
       if (!Array.isArray(candles)) throw new Error("Market candles must be an array.");
-      await ensureSchema();
-      let inserted = 0;
-      for (const candle of candles.slice(-100)) {
+      const batch = candles.slice(-100);
+      const rows = batch.map((candle) => {
         const values = [
           candle?.symbol, candle?.timeframe, candle?.openTime, candle?.closeTime,
           candle?.open, candle?.high, candle?.low, candle?.close, candle?.volume,
@@ -154,13 +153,30 @@ export function createPaperStore(db) {
             high < low || volume < 0 || source !== "BINANCE_SPOT") {
           throw new Error("Invalid Binance Spot candle; refusing to persist.");
         }
-        const result = await db.query(
-          "INSERT INTO market_candles (symbol, timeframe, open_time, close_time, open, high, low, close, volume, source) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (symbol, timeframe, open_time) DO NOTHING",
-          values
-        );
-        inserted += result.rowCount || 0;
+        return values;
+      });
+      if (!rows.length) return 0;
+      await ensureSchema();
+      const ownsClient = typeof db.connect === "function";
+      const client = ownsClient ? await db.connect() : db;
+      let inserted = 0;
+      try {
+        await client.query("BEGIN");
+        for (const values of rows) {
+          const result = await client.query(
+            "INSERT INTO market_candles (symbol, timeframe, open_time, close_time, open, high, low, close, volume, source) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (symbol, timeframe, open_time) DO NOTHING",
+            values
+          );
+          inserted += result.rowCount || 0;
+        }
+        await client.query("COMMIT");
+        return inserted;
+      } catch (error) {
+        try { await client.query("ROLLBACK"); } catch {}
+        throw error;
+      } finally {
+        if (ownsClient) client.release();
       }
-      return inserted;
     },
     async appendEvents(events) {
       if (!Array.isArray(events)) throw new Error("Events must be an array.");
