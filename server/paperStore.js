@@ -32,6 +32,48 @@ CREATE TABLE IF NOT EXISTS market_candles (
   CHECK (high >= low AND open > 0 AND high > 0 AND low > 0 AND close > 0 AND volume >= 0)
 );
 CREATE INDEX IF NOT EXISTS market_candles_close_time_idx ON market_candles (symbol, timeframe, close_time);
+CREATE TABLE IF NOT EXISTS futures_market_candles (
+  symbol TEXT NOT NULL,
+  timeframe TEXT NOT NULL,
+  open_time BIGINT NOT NULL,
+  close_time BIGINT NOT NULL,
+  open NUMERIC NOT NULL,
+  high NUMERIC NOT NULL,
+  low NUMERIC NOT NULL,
+  close NUMERIC NOT NULL,
+  volume NUMERIC NOT NULL,
+  quote_volume NUMERIC NOT NULL,
+  trade_count INTEGER NOT NULL,
+  taker_buy_base_volume NUMERIC NOT NULL,
+  taker_buy_quote_volume NUMERIC NOT NULL,
+  source TEXT NOT NULL DEFAULT 'BINANCE_USDM_FUTURES',
+  stored_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (symbol, timeframe, open_time),
+  CHECK (high >= low AND open > 0 AND high > 0 AND low > 0 AND close > 0 AND volume >= 0 AND quote_volume >= 0 AND trade_count >= 0 AND taker_buy_base_volume >= 0 AND taker_buy_quote_volume >= 0)
+);
+CREATE INDEX IF NOT EXISTS futures_market_candles_close_time_idx ON futures_market_candles (symbol, timeframe, close_time);
+CREATE TABLE IF NOT EXISTS futures_funding_rates (
+  symbol TEXT NOT NULL,
+  funding_time BIGINT NOT NULL,
+  funding_rate NUMERIC NOT NULL,
+  mark_price NUMERIC NOT NULL,
+  source TEXT NOT NULL DEFAULT 'BINANCE_USDM_FUTURES',
+  stored_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (symbol, funding_time),
+  CHECK (mark_price > 0)
+);
+CREATE TABLE IF NOT EXISTS futures_mark_prices (
+  symbol TEXT NOT NULL,
+  observed_at BIGINT NOT NULL,
+  mark_price NUMERIC NOT NULL,
+  index_price NUMERIC NOT NULL,
+  last_funding_rate NUMERIC NOT NULL,
+  next_funding_time BIGINT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'BINANCE_USDM_FUTURES',
+  stored_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (symbol, observed_at),
+  CHECK (mark_price > 0 AND index_price > 0)
+);
 `;
 
 function normalizeEventTimestamp(event) {
@@ -201,6 +243,146 @@ export function createPaperStore(db) {
         close: Number(row.close),
         volume: Number(row.volume),
         source: row.source
+      }));
+    },
+    async saveFuturesMarketBatch({ candles = [], fundingRates = [], markPrices = [] } = {}) {
+      if (!Array.isArray(candles) || !Array.isArray(fundingRates) || !Array.isArray(markPrices) ||
+          candles.length > 100 || fundingRates.length > 100 || markPrices.length > 100) {
+        throw new Error("Invalid or oversized Futures market batch.");
+      }
+      const allowedSymbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"];
+      const candleRows = candles.map((item) => {
+        const values = [
+          item?.symbol, item?.timeframe, item?.openTime, item?.closeTime,
+          item?.open, item?.high, item?.low, item?.close, item?.volume,
+          item?.quoteVolume, item?.tradeCount, item?.takerBuyBaseVolume,
+          item?.takerBuyQuoteVolume, item?.source
+        ];
+        const [symbol, timeframe, openTime, closeTime, open, high, low, close,
+          volume, quoteVolume, tradeCount, takerBuyBaseVolume, takerBuyQuoteVolume, source] = values;
+        if (!allowedSymbols.includes(symbol) || timeframe !== "5m" ||
+            ![openTime, closeTime, open, high, low, close, volume, quoteVolume,
+              tradeCount, takerBuyBaseVolume, takerBuyQuoteVolume].every(Number.isFinite) ||
+            openTime < 0 || openTime % 300000 !== 0 || closeTime !== openTime + 299999 ||
+            [open, high, low, close].some((price) => price <= 0) ||
+            high < Math.max(open, close, low) || low > Math.min(open, close, high) ||
+            volume < 0 || quoteVolume < 0 || !Number.isInteger(tradeCount) || tradeCount < 0 ||
+            takerBuyBaseVolume < 0 || takerBuyBaseVolume > volume ||
+            takerBuyQuoteVolume < 0 || takerBuyQuoteVolume > quoteVolume ||
+            source !== "BINANCE_USDM_FUTURES") {
+          throw new Error("Invalid Binance USD-M Futures candle; refusing to persist.");
+        }
+        return values;
+      });
+      const fundingRows = fundingRates.map((item) => {
+        const values = [item?.symbol, item?.fundingTime, item?.fundingRate, item?.markPrice, item?.source];
+        const [symbol, fundingTime, fundingRate, markPrice, source] = values;
+        if (!allowedSymbols.includes(symbol) || ![fundingTime, fundingRate, markPrice].every(Number.isFinite) ||
+            fundingTime < 0 || Math.abs(fundingRate) > 0.05 || markPrice <= 0 ||
+            source !== "BINANCE_USDM_FUTURES") {
+          throw new Error("Invalid Binance USD-M Futures funding record; refusing to persist.");
+        }
+        return values;
+      });
+      const markRows = markPrices.map((item) => {
+        const values = [item?.symbol, item?.observedAt, item?.markPrice, item?.indexPrice,
+          item?.lastFundingRate, item?.nextFundingTime, item?.source];
+        const [symbol, observedAt, markPrice, indexPrice, lastFundingRate, nextFundingTime, source] = values;
+        if (!allowedSymbols.includes(symbol) ||
+            ![observedAt, markPrice, indexPrice, lastFundingRate, nextFundingTime].every(Number.isFinite) ||
+            observedAt < 0 || markPrice <= 0 || indexPrice <= 0 || nextFundingTime < 0 ||
+            Math.abs(lastFundingRate) > 0.05 || source !== "BINANCE_USDM_FUTURES") {
+          throw new Error("Invalid Binance USD-M Futures mark price; refusing to persist.");
+        }
+        return values;
+      });
+      if (!candleRows.length && !fundingRows.length && !markRows.length) return 0;
+      await ensureSchema();
+      const ownsClient = typeof db.connect === "function";
+      const client = ownsClient ? await db.connect() : db;
+      let inserted = 0;
+      try {
+        await client.query("BEGIN");
+        for (const values of candleRows) {
+          const result = await client.query(
+            "INSERT INTO futures_market_candles (symbol, timeframe, open_time, close_time, open, high, low, close, volume, quote_volume, trade_count, taker_buy_base_volume, taker_buy_quote_volume, source) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT (symbol,timeframe,open_time) DO NOTHING",
+            values
+          );
+          inserted += result.rowCount || 0;
+        }
+        for (const values of fundingRows) {
+          const result = await client.query(
+            "INSERT INTO futures_funding_rates (symbol,funding_time,funding_rate,mark_price,source) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (symbol,funding_time) DO NOTHING",
+            values
+          );
+          inserted += result.rowCount || 0;
+        }
+        for (const values of markRows) {
+          const result = await client.query(
+            "INSERT INTO futures_mark_prices (symbol,observed_at,mark_price,index_price,last_funding_rate,next_funding_time,source) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (symbol,observed_at) DO NOTHING",
+            values
+          );
+          inserted += result.rowCount || 0;
+        }
+        await client.query("COMMIT");
+        return inserted;
+      } catch (error) {
+        try { await client.query("ROLLBACK"); } catch {}
+        throw error;
+      } finally {
+        if (ownsClient) client.release();
+      }
+    },
+    async getFuturesCandles({ symbol, fromTime, toTime, limit = 5000 } = {}) {
+      if (!["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"].includes(symbol) ||
+          !Number.isSafeInteger(fromTime) || !Number.isSafeInteger(toTime) ||
+          fromTime < 0 || toTime <= fromTime ||
+          !Number.isSafeInteger(limit) || limit < 1 || limit > 5000) {
+        throw new Error("Invalid Futures candle query.");
+      }
+      await ensureSchema();
+      const result = await db.query(
+        "SELECT symbol,timeframe,open_time,close_time,open,high,low,close,volume,quote_volume,trade_count,taker_buy_base_volume,taker_buy_quote_volume,source FROM futures_market_candles WHERE symbol=$1 AND timeframe='5m' AND open_time >= $2 AND open_time <= $3 ORDER BY open_time ASC LIMIT $4",
+        [symbol, fromTime, toTime, limit]
+      );
+      return (result.rows || []).map((row) => ({
+        symbol: row.symbol, timeframe: row.timeframe,
+        openTime: Number(row.open_time), closeTime: Number(row.close_time),
+        open: Number(row.open), high: Number(row.high), low: Number(row.low),
+        close: Number(row.close), volume: Number(row.volume),
+        quoteVolume: Number(row.quote_volume), tradeCount: Number(row.trade_count),
+        takerBuyBaseVolume: Number(row.taker_buy_base_volume),
+        takerBuyQuoteVolume: Number(row.taker_buy_quote_volume), source: row.source
+      }));
+    },
+    async getFuturesFundingRates({ symbol, fromTime, toTime, limit = 1000 } = {}) {
+      if (!["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"].includes(symbol) ||
+          !Number.isSafeInteger(fromTime) || !Number.isSafeInteger(toTime) ||
+          fromTime < 0 || toTime <= fromTime ||
+          !Number.isSafeInteger(limit) || limit < 1 || limit > 1000) {
+        throw new Error("Invalid Futures funding query.");
+      }
+      await ensureSchema();
+      const result = await db.query(
+        "SELECT symbol,funding_time,funding_rate,mark_price,source FROM futures_funding_rates WHERE symbol=$1 AND funding_time >= $2 AND funding_time <= $3 ORDER BY funding_time ASC LIMIT $4",
+        [symbol, fromTime, toTime, limit]
+      );
+      return (result.rows || []).map((row) => ({
+        symbol: row.symbol, fundingTime: Number(row.funding_time),
+        fundingRate: Number(row.funding_rate), markPrice: Number(row.mark_price),
+        source: row.source
+      }));
+    },
+    async getLatestFuturesMarkPrices() {
+      await ensureSchema();
+      const result = await db.query(
+        "SELECT DISTINCT ON (symbol) symbol,observed_at,mark_price,index_price,last_funding_rate,next_funding_time,source FROM futures_mark_prices ORDER BY symbol,observed_at DESC"
+      );
+      return (result.rows || []).map((row) => ({
+        symbol: row.symbol, observedAt: Number(row.observed_at),
+        markPrice: Number(row.mark_price), indexPrice: Number(row.index_price),
+        lastFundingRate: Number(row.last_funding_rate),
+        nextFundingTime: Number(row.next_funding_time), source: row.source
       }));
     },
     async appendEvents(events) {
