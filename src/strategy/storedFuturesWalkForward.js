@@ -76,7 +76,7 @@ export async function runStoredFuturesWalkForward({
     if (insufficient.length || sharedCoveragePct < FUTURES_MINIMUM_COVERAGE_PCT) {
       const details = insufficient.map(([symbol, item]) =>
         symbol + " contract=" + item.contractCoveragePct + "% mark=" + item.markCoveragePct +
-        "% aligned=" + item.alignedCoveragePct + "%"
+        "% aligned=" + item.alignedCoveragePct + "% fundingRecords=" + item.fundingRecords
       );
       if (sharedCoveragePct < FUTURES_MINIMUM_COVERAGE_PCT) {
         details.push("cross-symbol shared=" + sharedCoveragePct + "%");
