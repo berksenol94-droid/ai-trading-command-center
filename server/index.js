@@ -9,6 +9,7 @@ import { loadMarketIntelligence } from "../worker/marketIntelligence.js";
 import { getBinanceReadOnlyAccount, hasValidAccountAccessToken, createAccountSession, isValidAccountSession, getAccountSessionCookie } from "./binanceAccount.js";
 import { getConfiguredPaperStore, createPaperSession, isValidPaperSession, getPaperSessionCookie } from "./paperStore.js";
 import { createFuturesMarketCollector } from "./futuresMarketCollector.js";
+import { getFuturesMarketSnapshot } from "./futuresSnapshot.js";
 
 const app = express();
 const port = Number(process.env.PORT) || 3000;
@@ -340,6 +341,19 @@ app.get("/api/intelligence", async (_req, res) => {
     res.status(502).json({
       error: "MARKET_INTELLIGENCE_UNAVAILABLE",
       message: error.message || "Unable to retrieve public market intelligence."
+    });
+  }
+});
+
+app.get("/api/futures/market", async (req, res) => {
+  try {
+    const snapshot = await getFuturesMarketSnapshot({ force: req.query.refresh === "1" });
+    res.set("Cache-Control", "no-store");
+    return res.json(snapshot);
+  } catch (error) {
+    return res.status(502).json({
+      error: "FUTURES_MARKET_DATA_UNAVAILABLE",
+      message: error.message || "Unable to retrieve Binance USD-M Futures market data."
     });
   }
 });
