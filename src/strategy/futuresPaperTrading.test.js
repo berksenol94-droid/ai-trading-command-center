@@ -98,3 +98,16 @@ test("daily loss lock blocks new virtual Futures positions", () => {
   assert.equal(next.positions.length, 0);
   assert.ok(next.events.some((event) => event.type === "DAILY_LOCK"));
 });
+
+test("pauses Futures paper automation when contract or mark candles have a gap", () => {
+  const state = createFuturesPaperState({ startingBalance: 100 });
+  state.enabled = true;
+  const opened = processFuturesPaperSnapshot(state, [market()], [longSignal()], NOW);
+  assert.equal(opened.positions.length, 1);
+  const gapTime = NOW + 2 * STEP;
+  const gapMarket = market({ time: gapTime });
+  const paused = processFuturesPaperSnapshot(opened, [gapMarket], [], gapTime);
+  assert.equal(paused.enabled, false);
+  assert.equal(paused.positions.length, 1);
+  assert.ok(paused.events.some((event) => event.type === "DATA_GAP_PAUSE"));
+});
