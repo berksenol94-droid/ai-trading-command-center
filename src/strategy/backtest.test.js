@@ -257,3 +257,39 @@ test("funding settlements before position entry are not charged to the new posit
   assert.equal(result.trades[0].fundingPaid || 0, 0);
   assert.equal(result.metrics.estimatedFundingPayments, 0);
 });
+
+
+test("spread and slippage are separate execution costs and both reduce LONG net PnL", () => {
+  const candles = [
+    candle(0), candle(1),
+    candle(2, { open: 100, high: 102.8, low: 100.1, close: 102.5 }),
+    candle(3, { open: 103, high: 103.2, low: 102.8, close: 103 })
+  ];
+  const common = {
+    candlesBySymbol: { BTCUSDT: candles },
+    startTime: candles[1].closeTime,
+    endTime: candles[3].closeTime,
+    evaluator: longEvaluator
+  };
+  const baseline = runBacktest({ ...common, settings: { spreadRate: 0, slippageRate: 0 } });
+  const spreadOnly = runBacktest({ ...common, settings: { spreadRate: 0.002, slippageRate: 0 } });
+  const slippageOnly = runBacktest({ ...common, settings: { spreadRate: 0, slippageRate: 0.002 } });
+  assert.equal(baseline.trades.length, 1);
+  assert.equal(spreadOnly.trades.length, 1);
+  assert.equal(slippageOnly.trades.length, 1);
+  assert.ok(spreadOnly.metrics.estimatedSpread > 0);
+  assert.equal(spreadOnly.metrics.estimatedSlippage, 0);
+  assert.equal(slippageOnly.metrics.estimatedSpread, 0);
+  assert.ok(slippageOnly.metrics.estimatedSlippage > 0);
+  assert.ok(spreadOnly.metrics.netPnl < baseline.metrics.netPnl);
+  assert.ok(slippageOnly.metrics.netPnl < baseline.metrics.netPnl);
+});
+
+test("spread rate must be non-negative", () => {
+  assert.throws(() => runBacktest({
+    candlesBySymbol: { BTCUSDT: [candle(0), candle(1)] },
+    startTime: 0,
+    endTime: FIVE_MINUTES,
+    settings: { spreadRate: -0.001 }
+  }), /risk settings/);
+});
