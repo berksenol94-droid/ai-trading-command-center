@@ -408,4 +408,11 @@ test("Spot backtest rejects leverage and short-enabled configurations", () => {
     settings: { marketType: "SPOT", maxLeverage: 1, allowShort: true },
     evaluator: longEvaluator
   }), /Spot backtest requires LONG-only and maxLeverage=1/);
+  assert.throws(() => runBacktest({
+    candlesBySymbol: { BTCUSDT: candles },
+    startTime: candles[0].closeTime,
+    endTime: candles[2].closeTime,
+    settings: { marketType: "SPOT", maxLeverage: 1, allowShort: false, positionSizingMode: "FIXED_PER_POSITION_LEVERAGE" },
+    evaluator: longEvaluator
+  }), /Spot backtest requires LONG-only and maxLeverage=1/);
 });
