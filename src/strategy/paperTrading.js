@@ -164,7 +164,7 @@ function openPosition(state, market, signal, now) {
   const plan = signal.tradePlan;
   const entryPrice = getPrice(market);
   const side = signal.decision;
-  if (side !== "LONG" || state.settings.allowShort !== true) return;
+  if (side !== "LONG") return;
   const stopDistance = Math.abs(entryPrice - plan.stop);
   const isLong = side === "LONG";
   const validLevels = isLong
