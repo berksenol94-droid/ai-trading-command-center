@@ -1,0 +1,58 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { buildFuturesMarketSnapshot } from "./futuresSnapshot.js";
+
+const NOW = 1_800_000_000_000;
+const intervals = { "5m": 300000, "15m": 900000, "1h": 3600000, "4h": 14400000 };
+
+function rowsFor(interval) {
+  const step = intervals[interval];
+  const first = Math.floor((NOW - 60 * step) / step) * step;
+  return Array.from({ length: 60 }, (_, index) => {
+    const openTime = first + index * step;
+    return [openTime, "100", "102", "99", "101", "10",
+      openTime + step - 1, "1000", 10, "5", "500", "0"];
+  });
+}
+
+test("builds Futures snapshot from closed contract candles and mark/funding context", async () => {
+  const snapshot = await buildFuturesMarketSnapshot({
+    now: () => NOW,
+    fetchImpl: async (url) => {
+      if (url.pathname.endsWith("/premiumIndex")) {
+        return { ok: true, json: async () => ({
+          symbol: url.searchParams.get("symbol"), markPrice: "101",
+          indexPrice: "100.9", lastFundingRate: "0.0001",
+          nextFundingTime: String(NOW + 8 * 3600000), time: String(NOW)
+        }) };
+      }
+      return { ok: true, json: async () => rowsFor(url.searchParams.get("interval")) };
+    }
+  });
+  assert.equal(snapshot.market, "BINANCE_USDM_FUTURES");
+  assert.equal(snapshot.safety.mode, "PAPER_ONLY");
+  assert.equal(snapshot.safety.realOrdersEnabled, false);
+  assert.equal(snapshot.symbols.length, 4);
+  assert.equal(snapshot.symbols[0].markPrice, 101);
+  assert.equal(snapshot.symbols[0].fundingRate, 0.0001);
+  assert.equal(snapshot.symbols[0].timeframes["4h"].ema20 !== undefined, true);
+});
+
+test("fails closed when any Futures timeframe feed is unavailable", async () => {
+  await assert.rejects(() => buildFuturesMarketSnapshot({
+    now: () => NOW,
+    fetchImpl: async (url) => {
+      if (url.searchParams.get("interval") === "4h" && url.searchParams.get("symbol") === "WIFUSDT") {
+        throw new Error("temporary outage");
+      }
+      if (url.pathname.endsWith("/premiumIndex")) {
+        return { ok: true, json: async () => ({
+          symbol: url.searchParams.get("symbol"), markPrice: "101",
+          indexPrice: "100.9", lastFundingRate: "0",
+          nextFundingTime: String(NOW + 8 * 3600000), time: String(NOW)
+        }) };
+      }
+      return { ok: true, json: async () => rowsFor(url.searchParams.get("interval")) };
+    }
+  }), /public data unavailable/);
+});
