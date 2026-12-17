@@ -341,3 +341,25 @@ test("higher timeframe aggregation never exposes a candle before its close times
     assert.ok(hourly.closeTime <= candles.at(-1).closeTime);
   }
 });
+
+
+test("spot long-only mode never opens SHORT positions", () => {
+  const candles = [candle(0), candle(1), candle(2), candle(3)];
+  const shortEvaluator = (market) => ({
+    symbol: market.symbol,
+    decision: "SHORT",
+    score: -80,
+    tradePlan: { entry: market.price, stop: market.price + 1, target1: market.price - 1.5, target2: market.price - 2.5 }
+  });
+  const result = runBacktest({
+    candlesBySymbol: { BTCUSDT: candles },
+    startTime: candles[1].closeTime,
+    endTime: candles[3].closeTime,
+    settings: { startingBalance: 100, maxLeverage: 1, allowShort: false },
+    evaluator: shortEvaluator
+  });
+  assert.equal(result.trades.length, 0);
+  assert.equal(result.metrics.bySide.SHORT.trades, 0);
+  assert.equal(result.settings.maxLeverage, 1);
+  assert.equal(result.settings.allowShort, false);
+});
