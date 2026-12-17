@@ -51,7 +51,7 @@ export function createPaperSession(secret, now = Date.now()) {
 export function isValidPaperSession(value, secret, now = Date.now()) {
   if (typeof value !== "string" || !secret) return false;
   const [expiresAt, signature, extra] = value.split(".");
-  if (!expiresAt || !signature || extra !== undefined || !/^\\d+$/.test(expiresAt)) return false;
+  if (!expiresAt || !signature || extra !== undefined || !/^\d+$/.test(expiresAt)) return false;
   const expiry = Number(expiresAt);
   if (!Number.isSafeInteger(expiry) || expiry <= Math.floor(now / 1000)) return false;
   const expected = createHmac("sha256", secret).update("paper:" + expiresAt).digest("hex");
