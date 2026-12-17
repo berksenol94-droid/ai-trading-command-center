@@ -12,9 +12,9 @@ async function fetchCandles(symbol, startTime, endTime) {
   const candles = [];
   let cursor = startTime;
   let page = 0;
-  while (cursor <= endTime && page < 30) {
+  while (cursor <= endTime && page < 40) {
     const url = new URL("https://api.binance.com/api/v3/klines");
-    for (const [key, value] of Object.entries({ symbol, interval: "5m", startTime: String(cursor), endTime: String(endTime), limit: "1500" })) url.searchParams.set(key, value);
+    for (const [key, value] of Object.entries({ symbol, interval: "5m", startTime: String(cursor), endTime: String(endTime), limit: "1000" })) url.searchParams.set(key, value);
     let rows;
     let lastError;
     for (let attempt = 1; attempt <= 3; attempt += 1) {
@@ -38,10 +38,10 @@ async function fetchCandles(symbol, startTime, endTime) {
     if (!(next > cursor)) throw new Error(symbol + " veri sayfalamasında ilerleme olmadı.");
     cursor = next;
     page += 1;
-    if (rows.length < 1500) break;
+    if (rows.length < 1000) break;
     await new Promise((resolve) => setTimeout(resolve, 150));
   }
-  if (page >= 30 && cursor <= endTime) throw new Error(symbol + " için sayfa sınırına ulaşıldı.");
+  if (page >= 40 && cursor <= endTime) throw new Error(symbol + " için sayfa sınırına ulaşıldı.");
   const unique = new Map(candles.map((candle) => [candle.openTime, candle]));
   const sorted = [...unique.values()].sort((a, b) => a.openTime - b.openTime);
   let missingBars = 0;
