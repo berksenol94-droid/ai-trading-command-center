@@ -153,10 +153,10 @@ function App() {
   const paperRemoteReady = useRef(false);
   const paperRemoteWriter = useRef(null);
   if (!paperRemoteWriter.current) {
-    paperRemoteWriter.current = createLatestWriteQueue(async (state) => {
+    paperRemoteWriter.current = createLatestWriteQueue(async (state, { signal }) => {
       const response = await fetch("/api/paper/state", {
         method: "PUT", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
-        body: JSON.stringify({ state })
+        body: JSON.stringify({ state }), signal
       });
       if (!response.ok) throw new Error("Sunucu Paper Trading kaydı güncellenemedi.");
     }, {
