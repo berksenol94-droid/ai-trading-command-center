@@ -45,6 +45,12 @@ export function getPaperMetrics(state, prices = {}) {
   }, 0);
   const equity = state.balance + unrealized;
   const peak = Math.max(state.peakEquity || state.initialBalance, equity);
+  const closed = state.trades.filter((trade) => trade.status === "CLOSED" && Number.isFinite(Number(trade.netPnl)));
+  const wins = closed.filter((trade) => trade.netPnl > 0);
+  const losses = closed.filter((trade) => trade.netPnl < 0);
+  const grossProfit = wins.reduce((sum, trade) => sum + trade.netPnl, 0);
+  const grossLoss = Math.abs(losses.reduce((sum, trade) => sum + trade.netPnl, 0));
+  const netClosedPnl = closed.reduce((sum, trade) => sum + trade.netPnl, 0);
   return {
     balance: round(state.balance, 4),
     equity: round(equity, 4),
@@ -52,11 +58,14 @@ export function getPaperMetrics(state, prices = {}) {
     realizedPnl: round(state.balance - state.initialBalance, 4),
     returnPct: round(((equity / state.initialBalance) - 1) * 100, 3),
     drawdownPct: round(peak > 0 ? ((peak - equity) / peak) * 100 : 0, 3),
-    winRate: state.trades.length
-      ? round((state.trades.filter((trade) => trade.status === "CLOSED" && trade.netPnl > 0).length /
-        state.trades.filter((trade) => trade.status === "CLOSED").length || 0) * 100, 1)
-      : 0,
-    closedTrades: state.trades.filter((trade) => trade.status === "CLOSED").length,
+    winRate: closed.length ? round((wins.length / closed.length) * 100, 1) : 0,
+    profitFactor: grossLoss > 0 ? round(grossProfit / grossLoss, 3) : null,
+    expectancy: closed.length ? round(netClosedPnl / closed.length, 4) : null,
+    averageWin: wins.length ? round(grossProfit / wins.length, 4) : null,
+    averageLoss: losses.length ? round(-grossLoss / losses.length, 4) : null,
+    bestTrade: closed.length ? round(Math.max(...closed.map((trade) => trade.netPnl)), 4) : null,
+    worstTrade: closed.length ? round(Math.min(...closed.map((trade) => trade.netPnl)), 4) : null,
+    closedTrades: closed.length,
     openPositions: state.positions.length
   };
 }
