@@ -24,7 +24,7 @@ Required:
 
 Optional:
 - Gemini API key for AI commentary. Availability, quota and billing depend on Google's current account terms; the core scanner does not depend on it.
-- CoinGecko Demo and CoinMarketCap API keys are optional contextual feeds. They are not required for spot signals or paper trading; CoinMarketCap may have credit limits.
+- CoinGecko Demo and CoinMarketCap API keys are optional contextual feeds; they are not required for Futures public data or virtual trading.
 - Crypto.com public order book is secondary venue context only, never Binance execution depth.
 
 Private account credentials are not required for public Futures market data or paper simulation. Do not configure trade-enabled API credentials.
@@ -34,7 +34,7 @@ Private account credentials are not required for public Futures market data or p
 - BTCUSDT, ETHUSDT, SOLUSDT and WIFUSDT watchlist.
 - Closed 5m, 15m, 1h, 4h and 1d candles.
 - EMA 20/50, RSI 14, MACD, ATR 14, VWAP and pivot references.
-- Deterministic multi-timeframe signal radar. Bearish setups produce WAIT in the default spot mode; SHORT research is available only when explicitly enabled in isolated scanner tests.
+- Deterministic multi-timeframe technical signal radar. Futures simulations can evaluate LONG and SHORT decisions; AI commentary cannot override deterministic risk controls.
 - Missing/invalid required indicators fail closed to WAIT.
 - AI commentary is descriptive only and cannot authorize a trade or override deterministic risk controls.
 
@@ -53,7 +53,8 @@ Private account credentials are not required for public Futures market data or p
 ## Historical validation
 
 - Historical validation must use Binance USDⓈ-M Futures 5m candles and funding records, with virtual USDT balance and both LONG/SHORT.
-- Futures walk-forward validation is being converted from the prior Spot-only runner; do not treat the legacy Spot runner as a Futures performance result.
+- `src/strategy/futuresBacktest.js` exposes a strict Futures-only backtest requiring separate contract OHLC, mark-price OHLC and funding histories.
+- `src/strategy/storedFuturesWalkForward.js` exposes chronological out-of-sample Futures folds (15-day warm-up and three 30-day test windows by default), with at least 99.5% contract/mark candle coverage, aligned timestamps and at least one funding settlement per fold.
 - Data quality: duplicate rows are removed; missing 5m bars and coverage are reported; the run fails closed below 99.5% coverage.
 - Signal at completed candle close; historical entry no earlier than the next 5m candle open.
 - Reports include return, drawdown, win rate, profit factor, trades, symbol, side, market-regime attribution and a fee/slippage-adjusted equal-weight buy-and-hold benchmark.
@@ -63,7 +64,7 @@ Private account credentials are not required for public Futures market data or p
 
 - Historical order-book snapshots are not backfilled. Spread and slippage remain explicit conservative proxies in historical tests.
 - The isolated liquidation helper uses configurable maintenance-margin assumptions; it is not yet a full Binance risk-bracket/maintenance-margin tier emulator.
-- The walk-forward public runner currently uses spot OHLCV only; it does not reconstruct historical order-book depth, taker flow or exact execution fills.
+- Historical order-book snapshots and exact fills are not reconstructed. Spread/slippage remain conservative proxies; the simulator uses historical mark-price OHLC for liquidation checks and historical funding settlements for carrying costs.
 - The browser-forward observation log is local and records only while the dashboard is open.
 - Public market data can be rate-limited or region-restricted. A failed or incomplete feed must not be treated as a valid test.
 - A backtest is a simulation, not a prediction of future results.
@@ -89,7 +90,7 @@ Optional infrastructure checks:
 
 - No real orders, transfers or withdrawals. Leverage is simulated only.
 - Never commit credentials or paste them into source code, GitHub or chat.
-- The optional old Futures account adapter is read-only; it is not part of the spot trading engine.
+- The optional account-view adapter is not used by paper simulation; private account credentials are not required.
 - Never treat AI confidence as a calibrated probability.
 - Keep paper trading separate from real funds.
 
@@ -99,7 +100,8 @@ Optional infrastructure checks:
 - The paper API is protected by a same-origin login exchange and an eight-hour HttpOnly, SameSite=Strict cookie. The access token is never stored in browser localStorage.
 - `POST /api/paper/session` establishes the session; `GET /api/paper/state` reads the single-user paper ledger; `PUT /api/paper/state` saves a PAPER_ONLY snapshot and idempotently appends event records.
 - Authenticated Futures history endpoints: `/api/paper/futures/candles`, `/api/paper/futures/funding` and `/api/paper/futures/mark-prices`.
-- The server creates dedicated `futures_market_candles`, `futures_funding_rates` and `futures_mark_prices` tables. The opt-in in-process collector requires `FUTURES_MARKET_COLLECTOR_ENABLED=true` and `DATABASE_URL`; it stores closed Binance USDⓈ-M Futures 5m candles, funding settlements and mark-price snapshots for BTC/ETH/SOL/WIF. It runs only while the Node service is alive and never places orders.
-- `src/strategy/futuresRisk.js` provides isolated-margin position sizing, a configurable liquidation-price estimate and a daily-loss guard. It is a risk helper, not yet the complete production-ready Futures simulator.
+- The server creates dedicated `futures_market_candles`, `futures_mark_price_candles`, `futures_funding_rates` and `futures_mark_prices` tables. The opt-in in-process collector requires `FUTURES_MARKET_COLLECTOR_ENABLED=true` and `DATABASE_URL`; it stores closed Binance USDⓈ-M Futures 5m candles, funding settlements and mark-price snapshots for BTC/ETH/SOL/WIF. It runs only while the Node service is alive and never places orders.
+- `src/strategy/futuresRisk.js` provides isolated-margin sizing, configurable liquidation-price estimates and a daily-loss guard. Liquidation maintenance-margin assumptions are configurable estimates, not Binance tier-exact values.
+- The historical Futures backtest and walk-forward runner are implemented; interactive dashboard paper-account integration remains a separate step. The product still has no live order-placement path.
 - Without PostgreSQL and the server access token configured, the existing browser-local paper ledger remains in use.
 - Never put `DATABASE_URL` or `PAPER_STORE_ACCESS_TOKEN` in Git, frontend variables, or chat.
