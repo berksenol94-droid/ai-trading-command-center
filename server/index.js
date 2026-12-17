@@ -288,10 +288,12 @@ if (process.env.NODE_ENV === "production") {
 }
 
 let stopMarketCollector = null;
+let shuttingDown = false;
 if (process.env.MARKET_CANDLE_COLLECTOR_ENABLED === "true" && process.env.DATABASE_URL) {
   getConfiguredPaperStore()
     .then(async (store) => {
       await store.initialize();
+      if (shuttingDown) return;
       const collector = createMarketCandleCollector({ store });
       stopMarketCollector = collector.start();
       console.log("Binance Spot 5m candle collector enabled.");
@@ -308,6 +310,7 @@ const server = app.listen(port, "0.0.0.0", () => {
 for (const signal of ["SIGTERM", "SIGINT"]) {
   process.on(signal, () => {
     console.log(signal + " received; closing HTTP server.");
+    shuttingDown = true;
     stopMarketCollector?.();
     server.close((error) => {
       if (error) {
