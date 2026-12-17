@@ -356,3 +356,23 @@ test("Futures historical reads are bounded and normalize database numerics", asy
     symbol: "BTCUSDT", fromTime: 0, toTime: 10, limit: 5001
   }), /Invalid Futures candle query/);
 });
+
+test("Futures history coverage query returns bounded contract, mark and funding counts", async () => {
+  let captured;
+  const store = createPaperStore({ async query(sql, params) {
+    captured = { sql, params };
+    return { rows: [{ contract_count: "288", mark_count: "287", funding_count: "3" }] };
+  } });
+  const coverage = await store.getFuturesHistoryCoverage({
+    symbol: "BTCUSDT", fromTime: 1_800_000_000_000,
+    toTime: 1_800_086_399_999
+  });
+  assert.deepEqual(coverage, {
+    contractCandles: 288, markPriceCandles: 287, fundingRecords: 3
+  });
+  assert.ok(captured.sql.includes("futures_mark_price_candles"));
+  assert.deepEqual(captured.params, [ "BTCUSDT", 1_800_000_000_000, 1_800_086_399_999 ]);
+  await assert.rejects(() => store.getFuturesHistoryCoverage({
+    symbol: "UNKNOWNUSDT", fromTime: 0, toTime: 300000
+  }), /Invalid Futures history coverage query/);
+});
