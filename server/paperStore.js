@@ -105,7 +105,7 @@ export function createPaperStore(db) {
         if (!event || typeof event.id !== "string" || !event.id || typeof event.type !== "string") continue;
         const result = await db.query(
           "INSERT INTO paper_events (event_id, event_type, symbol, payload, occurred_at) VALUES ($1, $2, $3, $4::jsonb, $5) ON CONFLICT (event_id) DO NOTHING",
-          [event.id, event.type, typeof event.symbol === "string" ? event.symbol : null, JSON.stringify(event), Number.isFinite(event.timestamp) ? new Date(event.timestamp).toISOString() : null]
+          [event.id, event.type, typeof event.symbol === "string" ? event.symbol : null, JSON.stringify(event), typeof event.at === "string" && Number.isFinite(Date.parse(event.at)) ? new Date(event.at).toISOString() : (Number.isFinite(event.timestamp) ? new Date(event.timestamp).toISOString() : null)]
         );
         inserted += result.rowCount || 0;
       }
