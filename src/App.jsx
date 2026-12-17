@@ -387,7 +387,7 @@ function App() {
         candlesBySymbol,
         startTime: testStart,
         endTime,
-        settings: { startingBalance: 100, maxLeverage: 1, allowShort: false }
+        settings: { marketType: "SPOT", startingBalance: 100, maxLeverage: 1, allowShort: false }
       });
       setBacktestResult({
         ...baseline,
