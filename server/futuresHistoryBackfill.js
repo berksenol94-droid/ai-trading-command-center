@@ -71,6 +71,14 @@ export async function backfillFuturesMarketHistory({
       throw new Error("Futures history backfill reached page limit for " + symbol + ".");
     }
 
+    const expectedCandles = Math.floor((capturedAt - fromTime) / FUTURES_CANDLE_MS);
+    const minimumCandles = Math.ceil(expectedCandles * 0.995);
+    if (candleCount < minimumCandles || markCandleCount < minimumCandles) {
+      throw new Error("Futures history backfill coverage below 99.5% for " + symbol +
+        " (contract=" + candleCount + "/" + expectedCandles +
+        ", mark=" + markCandleCount + "/" + expectedCandles + ").");
+    }
+
     const fundingRows = await fetchPublicFuturesJson("/fapi/v1/fundingRate", {
       symbol, startTime: fromTime, endTime: toTime, limit: 1000
     }, fetchImpl);
