@@ -25,10 +25,10 @@ test("backfills contract and mark candles in aligned pages plus funding settleme
       const parsed = new URL(url);
       calls.push(parsed.pathname);
       if (parsed.pathname.endsWith("/fundingRate")) {
-        return { ok: true, json: async () => [{
-          symbol: "BTCUSDT", fundingTime: start + 1,
+        return { ok: true, json: async () => [0, 1, 2].map((index) => ({
+          symbol: "BTCUSDT", fundingTime: start + 1 + index * 8 * 60 * 60 * 1000,
           fundingRate: "0.0001", markPrice: "100"
-        }] };
+        })) };
       }
       const from = Number(parsed.searchParams.get("startTime"));
       const page = all.filter((item) => item[0] >= from).slice(0, 100);
@@ -38,7 +38,7 @@ test("backfills contract and mark candles in aligned pages plus funding settleme
   });
   assert.equal(report.symbols.BTCUSDT.contractCandles, 288);
   assert.equal(report.symbols.BTCUSDT.markPriceCandles, 288);
-  assert.equal(report.symbols.BTCUSDT.fundingRecords, 1);
+  assert.equal(report.symbols.BTCUSDT.fundingRecords, 3);
   assert.equal(batches.length, 4);
   assert.equal(report.symbols.BTCUSDT.pages, 3);
   assert.ok(calls.includes("/fapi/v1/markPriceKlines"));
