@@ -48,7 +48,7 @@ The optional legacy Futures account panel is read-only and is not used by the sp
 - Stop/target conflicts within one candle use conservative stop-first handling.
 - TP1 sells half and moves the remaining stop to entry; TP2 closes the remainder.
 - The browser must remain open for the 30-second market refresh loop. This is not a 24/7 service.
-- Paper ledger v2 uses a new localStorage key; previous Futures-era paper state is not imported.
+- Paper ledger v2 uses a new localStorage key; older paper-state versions are not imported.
 
 ## Historical validation
 
