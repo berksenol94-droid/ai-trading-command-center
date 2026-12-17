@@ -13,7 +13,7 @@ async function fetchCandles(symbol, startTime, endTime) {
   let cursor = startTime;
   let page = 0;
   while (cursor <= endTime && page < 30) {
-    const url = new URL("https://fapi.binance.com/fapi/v1/klines");
+    const url = new URL("https://api.binance.com/api/v3/klines");
     for (const [key, value] of Object.entries({ symbol, interval: "5m", startTime: String(cursor), endTime: String(endTime), limit: "1500" })) url.searchParams.set(key, value);
     let rows;
     let lastError;
@@ -43,7 +43,25 @@ async function fetchCandles(symbol, startTime, endTime) {
   }
   if (page >= 30 && cursor <= endTime) throw new Error(symbol + " için sayfa sınırına ulaşıldı.");
   const unique = new Map(candles.map((candle) => [candle.openTime, candle]));
-  return [...unique.values()].sort((a, b) => a.openTime - b.openTime);
+  const sorted = [...unique.values()].sort((a, b) => a.openTime - b.openTime);
+  let missingBars = 0;
+  let largestGapBars = 0;
+  for (let index = 1; index < sorted.length; index += 1) {
+    const gapBars = Math.max(0, Math.round((sorted[index].openTime - sorted[index - 1].openTime) / FIVE_MINUTES) - 1);
+    missingBars += gapBars;
+    largestGapBars = Math.max(largestGapBars, gapBars);
+  }
+  return {
+    candles: sorted,
+    quality: {
+      receivedRows: candles.length,
+      uniqueCandles: sorted.length,
+      duplicateRows: candles.length - sorted.length,
+      missingBars,
+      largestGapBars,
+      coveragePct: Number((sorted.length / (Math.floor((endTime - startTime) / FIVE_MINUTES) + 1) * 100).toFixed(3))
+    }
+  };
 }
 
 async function main() {
@@ -51,9 +69,12 @@ async function main() {
   const dataStart = Math.floor((now - TOTAL_DAYS * DAY_MS) / FIVE_MINUTES) * FIVE_MINUTES;
   const dataEnd = now - 1;
   const entries = await Promise.all(SYMBOLS.map(async (symbol) => [symbol, await fetchCandles(symbol, dataStart, dataEnd)]));
-  const candlesBySymbol = Object.fromEntries(entries);
-  const counts = Object.fromEntries(entries.map(([symbol, candles]) => [symbol, candles.length]));
-  if (Object.values(counts).some((count) => count < TOTAL_DAYS * 250)) throw new Error("Walk-forward için yetersiz mum verisi: " + JSON.stringify(counts));
+  const candlesBySymbol = Object.fromEntries(entries.map(([symbol, result]) => [symbol, result.candles]));
+  const counts = Object.fromEntries(entries.map(([symbol, result]) => [symbol, result.candles.length]));
+  const dataQuality = Object.fromEntries(entries.map(([symbol, result]) => [symbol, result.quality]));
+  if (entries.some(([symbol, result]) => result.quality.coveragePct < 99.5)) {
+    throw new Error("Spot mum verisi kapsaması %99.5 altında: " + JSON.stringify(dataQuality));
+  }
 
   const windows = buildWalkForwardWindows({ startTime: dataStart, endTime: dataEnd, warmupDays: WARMUP_DAYS, testDays: TEST_DAYS });
   const folds = windows.map((window, index) => {
@@ -72,10 +93,11 @@ async function main() {
   const report = {
     generatedAt: new Date().toISOString(),
     mode: "WALK_FORWARD_HISTORICAL_PAPER_BACKTEST",
-    dataSource: "Binance USDⓈ-M Futures public 5m klines; no historical funding/OI/taker/bid-ask feed",
+    dataSource: "Binance Spot public 5m klines; historical order-book bid/ask and taker-flow snapshots are not included",
     symbols: SYMBOLS,
     fetchedCandles: counts,
-    assumptions: { warmupDays: WARMUP_DAYS, testDays: TEST_DAYS, startingBalancePerFold: 100, eachFoldIndependent: true },
+    dataQuality,
+    assumptions: { market: "SPOT", leverage: 1, warmupDays: WARMUP_DAYS, testDays: TEST_DAYS, startingBalancePerFold: 100, eachFoldIndependent: true },
     summary: metricsOnly,
     folds
   };
