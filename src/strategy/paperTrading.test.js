@@ -251,3 +251,31 @@ test("WIFUSDT scanner candidates can open fee-aware paper positions", () => {
   assert.equal(stopped.positions.length, 0);
   assert.ok(-stopped.trades[0].netPnl <= opened.trades[0].riskBudget + 1e-6);
 });
+
+
+test("paper performance metrics report profit factor, expectancy and win/loss averages from closed trades only", () => {
+  const state = createPaperState({ startingBalance: 100 });
+  state.trades = [
+    { status: "CLOSED", netPnl: 3 },
+    { status: "CLOSED", netPnl: 1 },
+    { status: "CLOSED", netPnl: -2 },
+    { status: "OPEN", netPnl: 0.5 }
+  ];
+  const metrics = getPaperMetrics(state);
+  assert.equal(metrics.closedTrades, 3);
+  assert.equal(metrics.winRate, 66.7);
+  assert.equal(metrics.profitFactor, 2);
+  assert.equal(metrics.expectancy, 0.6667);
+  assert.equal(metrics.averageWin, 2);
+  assert.equal(metrics.averageLoss, -2);
+  assert.equal(metrics.bestTrade, 3);
+  assert.equal(metrics.worstTrade, -2);
+});
+
+test("paper performance metrics do not invent profit factor before any closed loss", () => {
+  const state = createPaperState();
+  state.trades = [{ status: "CLOSED", netPnl: 1 }];
+  const metrics = getPaperMetrics(state);
+  assert.equal(metrics.profitFactor, null);
+  assert.equal(metrics.expectancy, 1);
+});

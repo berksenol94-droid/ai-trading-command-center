@@ -722,6 +722,10 @@ function App() {
         <Metric label="DRAWDOWN" value={currency(paperMetrics.drawdownPct, 2) + "%"} />
         <Metric label="KAPANAN İŞLEM" value={String(paperMetrics.closedTrades)} />
         <Metric label="KAZANMA ORANI" value={currency(paperMetrics.winRate, 1) + "%"} />
+        <Metric label="PROFIT FACTOR" value={paperMetrics.profitFactor == null ? "—" : currency(paperMetrics.profitFactor, 2)} hint="Brüt kâr / brüt zarar" />
+        <Metric label="İŞLEM BEKLENTİSİ" value={paperMetrics.expectancy == null ? "—" : currency(paperMetrics.expectancy, 3) + " USDT"} hint="Kapanan işlem başına ortalama net sonuç" />
+        <Metric label="ORT. KAZANÇ / KAYIP" value={paperMetrics.averageWin == null || paperMetrics.averageLoss == null ? "—" : currency(paperMetrics.averageWin, 3) + " / " + currency(paperMetrics.averageLoss, 3) + " USDT"} />
+        <Metric label="EN İYİ / EN KÖTÜ" value={paperMetrics.bestTrade == null || paperMetrics.worstTrade == null ? "—" : currency(paperMetrics.bestTrade, 3) + " / " + currency(paperMetrics.worstTrade, 3) + " USDT"} />
       </div>
       <div className="paper-subheading"><strong>Açık sanal pozisyonlar</strong><span>{paperState.positions.length} / {Math.min(2, paperState.settings.maxOpenPositions)}</span></div>
       {paperState.positions.length ? <div className="paper-position-list">{paperState.positions.map((position) => {
