@@ -105,3 +105,26 @@ test("paper snapshot rolls back state when event persistence fails", async () =>
   assert.ok(!calls.includes("COMMIT"));
   assert.ok(calls.includes("RELEASE"));
 });
+
+
+test("paper event timestamp rejects out-of-range numeric dates without aborting snapshot", async () => {
+  let eventParams;
+  const client = {
+    async query(sql, params) {
+      if (sql.startsWith("INSERT INTO paper_events")) eventParams = params;
+      if (sql.startsWith("INSERT INTO paper_state")) return { rows: [{ state: { mode: "PAPER_ONLY" }, updated_at: "now" }] };
+      return { rows: [], rowCount: 1 };
+    },
+    release() {}
+  };
+  const pool = {
+    async query() { return { rows: [] }; },
+    async connect() { return client; }
+  };
+  const store = createPaperStore(pool);
+  await store.saveSnapshot({
+    mode: "PAPER_ONLY", positions: [], trades: [],
+    events: [{ id: "evt-bad-time", type: "OPEN", timestamp: 1e100 }]
+  });
+  assert.equal(eventParams[4], null);
+});
