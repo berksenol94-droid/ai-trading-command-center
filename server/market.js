@@ -1,13 +1,13 @@
 import { calculateIndicators } from "./indicators.js";
 
-const BASE_URL = "https://fapi.binance.com";
+const BASE_URL = "https://api.binance.com";
 export const MARKET_SYMBOLS = Object.freeze(["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"]);
 const SYMBOLS = MARKET_SYMBOLS;
 const TIMEFRAMES = ["5m", "15m", "1h", "4h"];
 const cache = { value: null, expiresAt: 0, pending: null };
 
 async function fetchCandles(symbol, interval) {
-  const url = new URL("/fapi/v1/klines", BASE_URL);
+  const url = new URL("/api/v3/klines", BASE_URL);
   url.searchParams.set("symbol", symbol);
   url.searchParams.set("interval", interval);
   url.searchParams.set("limit", "160");
@@ -68,7 +68,7 @@ async function buildSnapshot() {
     };
   });
   return {
-    source: "Binance USDⓈ-M public market data (closed candles)",
+    source: "Binance Spot public market data (closed candles)",
     fetchedAt: new Date().toISOString(),
     symbols: markets,
     safety: { mode: "PAPER_ONLY", privateAccountData: false, realOrdersEnabled: false }
