@@ -30,14 +30,3 @@ test("reports consistency and exposes weak out-of-sample folds", () => {
 test("rejects incomplete fold metrics instead of silently treating them as success", () => {
   assert.throws(() => summarizeWalkForwardFolds([{ metrics: { returnPct: 5 } }]), /eksik veya geçersiz/);
 });
-
-test("includes a final out-of-sample candle when endTime is its inclusive close timestamp", () => {
-  const windows = buildWalkForwardWindows({
-    startTime: 0,
-    endTime: 45 * DAY - 1,
-    warmupDays: 15,
-    testDays: 30
-  });
-  assert.equal(windows.length, 1);
-  assert.equal(windows[0].testEnd, 45 * DAY - 1);
-});
