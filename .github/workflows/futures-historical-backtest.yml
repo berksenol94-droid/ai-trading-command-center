@@ -1,0 +1,58 @@
+name: Futures historical paper backtest
+
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: Out-of-sample days
+        required: true
+        default: "30"
+        type: string
+      folds:
+        description: Number of chronological folds
+        required: true
+        default: "1"
+        type: string
+      warmup_days:
+        description: Indicator warm-up days before out-of-sample period
+        required: true
+        default: "15"
+        type: string
+      symbols:
+        description: Comma-separated Binance USDⓈ-M USDT perpetual symbols
+        required: true
+        default: "BTCUSDT,ETHUSDT,SOLUSDT,WIFUSDT"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  historical-paper-backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - name: Download public Futures history and run paper backtest
+        env:
+          DAYS: ${{ inputs.days }}
+          FOLDS: ${{ inputs.folds }}
+          WARMUP_DAYS: ${{ inputs.warmup_days }}
+          SYMBOLS: ${{ inputs.symbols }}
+        run: |
+          node scripts/run-futures-backtest.js \
+            --days="$DAYS" \
+            --folds="$FOLDS" \
+            --warmup-days="$WARMUP_DAYS" \
+            --symbols="$SYMBOLS" \
+            --min-coverage=99.5 > futures-backtest-report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: futures-paper-backtest-${{ github.run_id }}
+          path: futures-backtest-report.json
+          if-no-files-found: error
+          retention-days: 30
