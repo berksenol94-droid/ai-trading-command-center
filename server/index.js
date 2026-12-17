@@ -4,11 +4,13 @@ import helmet from "helmet";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getMarketSnapshot } from "./market.js";
+import { getFuturesMarketSnapshot } from "./futuresSnapshot.js";
 import { requestMarketCommentary } from "./ai.js";
 import { loadMarketIntelligence } from "../worker/marketIntelligence.js";
 import { getBinanceReadOnlyAccount, hasValidAccountAccessToken, createAccountSession, isValidAccountSession, getAccountSessionCookie } from "./binanceAccount.js";
 import { getConfiguredPaperStore, createPaperSession, isValidPaperSession, getPaperSessionCookie } from "./paperStore.js";
-import { createMarketCandleCollector } from "./marketCollector.js";
+import { createFuturesMarketCollector } from "./futuresMarketCollector.js";
+import { backfillFuturesMarketHistory } from "./futuresHistoryBackfill.js";
 
 const app = express();
 const port = Number(process.env.PORT) || 3000;
@@ -34,10 +36,10 @@ app.use("/api/ai", (req, res, next) => {
 app.get("/api/health", (_req, res) => {
   res.status(200).json({
     status: "ok",
-    mode: "ANALYSIS_ONLY",
+    mode: "PAPER_ONLY",
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
     paperPersistenceConfigured: Boolean(process.env.DATABASE_URL && process.env.PAPER_STORE_ACCESS_TOKEN),
-    marketCandleCollectorEnabled: process.env.MARKET_CANDLE_COLLECTOR_ENABLED === "true" && Boolean(process.env.DATABASE_URL),
+    futuresMarketCollectorEnabled: process.env.FUTURES_MARKET_COLLECTOR_ENABLED === "true" && Boolean(process.env.DATABASE_URL),
     binanceReadOnlyAccountConfigured: Boolean(process.env.BINANCE_API_KEY && process.env.BINANCE_API_SECRET && process.env.BINANCE_ACCOUNT_ACCESS_TOKEN),
     marketProviders: {
       coingeckoConfigured: Boolean(process.env.COINGECKO_DEMO_API_KEY),
@@ -244,6 +246,97 @@ app.get("/api/intelligence", async (_req, res) => {
   }
 });
 
+app.get("/api/futures/market", async (req, res) => {
+  try {
+    const snapshot = await getFuturesMarketSnapshot({ force: req.query.refresh === "1" });
+    res.set("Cache-Control", "no-store");
+    return res.json(snapshot);
+  } catch (error) {
+    return res.status(502).json({
+      error: "FUTURES_MARKET_DATA_UNAVAILABLE",
+      message: error.message || "Unable to retrieve Binance USD-M Futures market data."
+    });
+  }
+});
+
+app.get("/api/paper/futures/candles", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const symbol = String(req.query.symbol || "").toUpperCase();
+  const fromTime = Number(req.query.from);
+  const toTime = Number(req.query.to);
+  const limit = req.query.limit === undefined ? 5000 : Number(req.query.limit);
+  if (!["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"].includes(symbol) ||
+      !Number.isSafeInteger(fromTime) || !Number.isSafeInteger(toTime) ||
+      !Number.isSafeInteger(limit) || limit < 1 || limit > 5000 ||
+      fromTime < 0 || toTime <= fromTime) {
+    return res.status(400).json({ error: "INVALID_FUTURES_CANDLE_QUERY" });
+  }
+  try {
+    const store = await getConfiguredPaperStore();
+    if (!store) return res.status(503).json({ error: "PAPER_STORAGE_NOT_CONFIGURED" });
+    const candles = await store.getFuturesCandles({ symbol, fromTime, toTime, limit });
+    return res.json({ symbol, timeframe: "5m", source: "BINANCE_USDM_FUTURES", count: candles.length, candles });
+  } catch (error) {
+    return res.status(503).json({ error: "PAPER_STORAGE_UNAVAILABLE", message: error.message || "Futures candle history unavailable." });
+  }
+});
+
+app.get("/api/paper/futures/mark-candles", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const symbol = String(req.query.symbol || "").toUpperCase();
+  const fromTime = Number(req.query.from);
+  const toTime = Number(req.query.to);
+  const limit = req.query.limit === undefined ? 5000 : Number(req.query.limit);
+  if (!["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"].includes(symbol) ||
+      !Number.isSafeInteger(fromTime) || !Number.isSafeInteger(toTime) ||
+      !Number.isSafeInteger(limit) || limit < 1 || limit > 5000 ||
+      fromTime < 0 || toTime <= fromTime) {
+    return res.status(400).json({ error: "INVALID_FUTURES_MARK_CANDLE_QUERY" });
+  }
+  try {
+    const store = await getConfiguredPaperStore();
+    if (!store) return res.status(503).json({ error: "PAPER_STORAGE_NOT_CONFIGURED" });
+    const candles = await store.getFuturesMarkCandles({ symbol, fromTime, toTime, limit });
+    return res.json({ symbol, timeframe: "5m", source: "BINANCE_USDM_MARK_PRICE", count: candles.length, candles });
+  } catch (error) {
+    return res.status(503).json({ error: "PAPER_STORAGE_UNAVAILABLE", message: error.message || "Futures mark candle history unavailable." });
+  }
+});
+
+app.get("/api/paper/futures/funding", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const symbol = String(req.query.symbol || "").toUpperCase();
+  const fromTime = Number(req.query.from);
+  const toTime = Number(req.query.to);
+  const limit = req.query.limit === undefined ? 1000 : Number(req.query.limit);
+  if (!["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"].includes(symbol) ||
+      !Number.isSafeInteger(fromTime) || !Number.isSafeInteger(toTime) ||
+      !Number.isSafeInteger(limit) || limit < 1 || limit > 1000 ||
+      fromTime < 0 || toTime <= fromTime) {
+    return res.status(400).json({ error: "INVALID_FUTURES_FUNDING_QUERY" });
+  }
+  try {
+    const store = await getConfiguredPaperStore();
+    if (!store) return res.status(503).json({ error: "PAPER_STORAGE_NOT_CONFIGURED" });
+    const funding = await store.getFuturesFundingRates({ symbol, fromTime, toTime, limit });
+    return res.json({ symbol, source: "BINANCE_USDM_FUTURES", count: funding.length, funding });
+  } catch (error) {
+    return res.status(503).json({ error: "PAPER_STORAGE_UNAVAILABLE", message: error.message || "Futures funding history unavailable." });
+  }
+});
+
+app.get("/api/paper/futures/mark-prices", async (_req, res) => {
+  res.set("Cache-Control", "no-store");
+  try {
+    const store = await getConfiguredPaperStore();
+    if (!store) return res.status(503).json({ error: "PAPER_STORAGE_NOT_CONFIGURED" });
+    const markPrices = await store.getLatestFuturesMarkPrices();
+    return res.json({ source: "BINANCE_USDM_FUTURES", count: markPrices.length, markPrices });
+  } catch (error) {
+    return res.status(503).json({ error: "PAPER_STORAGE_UNAVAILABLE", message: error.message || "Futures mark-price history unavailable." });
+  }
+});
+
 app.get("/api/market", async (req, res) => {
   try {
     const snapshot = await getMarketSnapshot({ force: req.query.refresh === "1" });
@@ -263,7 +356,7 @@ app.post("/api/ai/analyze", async (req, res) => {
     return res.status(400).json({ error: "UNSUPPORTED_SYMBOL" });
   }
   try {
-    const snapshot = await getMarketSnapshot();
+    const snapshot = await getFuturesMarketSnapshot({ force: true });
     const market = snapshot.symbols.find((item) => item.symbol === symbol);
     try {
       const intelligence = await loadMarketIntelligence(process.env);
@@ -287,19 +380,29 @@ if (process.env.NODE_ENV === "production") {
   app.get("*splat", (_req, res) => res.sendFile(path.join(dist, "index.html")));
 }
 
-let stopMarketCollector = null;
+let stopFuturesMarketCollector = null;
 let shuttingDown = false;
-if (process.env.MARKET_CANDLE_COLLECTOR_ENABLED === "true" && process.env.DATABASE_URL) {
+if (process.env.FUTURES_MARKET_COLLECTOR_ENABLED === "true" && process.env.DATABASE_URL) {
   getConfiguredPaperStore()
     .then(async (store) => {
       await store.initialize();
       if (shuttingDown) return;
-      const collector = createMarketCandleCollector({ store });
-      stopMarketCollector = collector.start();
-      console.log("Binance Spot 5m candle collector enabled.");
+      const backfillDays = Number(process.env.FUTURES_MARKET_BACKFILL_DAYS ?? 105);
+      if (Number.isInteger(backfillDays) && backfillDays > 0) {
+        try {
+          const report = await backfillFuturesMarketHistory({ store, days: backfillDays });
+          console.log("Binance USD-M Futures history backfill completed:", report.symbols);
+        } catch (error) {
+          console.error("Binance USD-M Futures history backfill incomplete:", error.message || error);
+        }
+      }
+      if (shuttingDown) return;
+      const collector = createFuturesMarketCollector({ store });
+      stopFuturesMarketCollector = collector.start();
+      console.log("Binance USD-M Futures 5m market collector enabled.");
     })
     .catch((error) => {
-      console.error("Binance Spot candle collector could not start:", error.message || error);
+      console.error("Binance USD-M Futures market collector could not start:", error.message || error);
     });
 }
 
@@ -311,7 +414,7 @@ for (const signal of ["SIGTERM", "SIGINT"]) {
   process.on(signal, () => {
     console.log(signal + " received; closing HTTP server.");
     shuttingDown = true;
-    stopMarketCollector?.();
+    stopFuturesMarketCollector?.();
     server.close((error) => {
       if (error) {
         console.error("Graceful shutdown failed:", error);
