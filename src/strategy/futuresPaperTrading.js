@@ -154,6 +154,7 @@ function applyFunding(state, position, market, now) {
 }
 
 function updatePosition(state, position, market, now) {
+  if (position.dataGapPaused) return;
   applyFunding(state, position, market, now);
   const contracts = new Map((market?.candles || []).map((item) => [item.closeTime, item]));
   const marks = (market?.markCandles || [])
@@ -168,6 +169,7 @@ function updatePosition(state, position, market, now) {
         ![mark.open, mark.high, mark.low, mark.close,
           contract.open, contract.high, contract.low, contract.close].every(finite)) {
       state.enabled = false;
+      position.dataGapPaused = true;
       record(state, "DATA_GAP_PAUSE",
         position.symbol + " Futures position paused: contract/mark candle history is incomplete.", {
           symbol: position.symbol,
