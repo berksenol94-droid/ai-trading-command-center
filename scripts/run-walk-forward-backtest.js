@@ -79,7 +79,7 @@ async function main() {
 
   const windows = buildWalkForwardWindows({ startTime: dataStart, endTime: dataEnd, warmupDays: WARMUP_DAYS, testDays: TEST_DAYS });
   const folds = windows.map((window, index) => {
-    const result = runBacktest({ candlesBySymbol, startTime: window.testStart, endTime: window.testEnd, settings: { startingBalance: 100, maxLeverage: 1, allowShort: false } });
+    const result = runBacktest({ candlesBySymbol, startTime: window.testStart, endTime: window.testEnd, settings: { marketType: "SPOT", startingBalance: 100, maxLeverage: 1, allowShort: false } });
     return {
       index: index + 1,
       warmupStart: new Date(window.warmupStart).toISOString(),
