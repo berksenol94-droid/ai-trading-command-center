@@ -164,3 +164,26 @@ test("does not replay the same closed candle after TP1 moves the stop", () => {
   assert.equal(repeated.positions.length, 1);
   assert.equal(repeated.positions[0].target1Done, true);
 });
+
+test("does not reopen after an automated position closes on the same signal candle", () => {
+  const state = createFuturesPaperState();
+  state.enabled = true;
+  const signalCandleCloseTime = NOW - 1_000;
+  const initialMarket = {
+    ...market(),
+    lastClosedCandle: { open: 100, high: 100.5, low: 99.5, close: 100, closeTime: signalCandleCloseTime }
+  };
+  const automatedSignal = { ...signal("LONG"), signalCandleCloseTime };
+  const opened = processFuturesPaperSnapshot(state, [initialMarket], [automatedSignal], NOW);
+  assert.equal(opened.positions.length, 1);
+  const exitTime = NOW + 300_000;
+  const exitMarket = {
+    ...market("BTCUSDT", 108),
+    book: { bestBid: 107.9, bestAsk: 108.1, observedAt: exitTime + 1 },
+    lastClosedCandle: { open: 100, high: 109, low: 100, close: 108, closeTime: exitTime }
+  };
+  const closed = processFuturesPaperSnapshot(opened, [exitMarket], [automatedSignal], exitTime + 1);
+  assert.equal(closed.positions.length, 0);
+  assert.equal(closed.trades[0].status, "CLOSED");
+  assert.equal(closed.trades[0].exitReason, "TAKE_PROFIT_2");
+});
