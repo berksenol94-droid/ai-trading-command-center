@@ -65,6 +65,7 @@ for (let index = 0; index < folds; index += 1) {
   const report = runFuturesBacktest({
     candlesBySymbol: history.candlesBySymbol,
     markPriceCandlesBySymbol: history.markPriceCandlesBySymbol,
+    contractInfoBySymbol: history.contractInfoBySymbol,
     fundingBySymbol: history.fundingBySymbol,
     startTime: foldStart,
     endTime: foldEnd,
