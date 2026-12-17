@@ -13,6 +13,7 @@
 
 Block new simulated positions when:
 - Market data is stale, disconnected, incomplete or future-dated.
+- Binance Spot order book is missing, crossed, malformed or older than the configured freshness window.
 - Any required timeframe lacks sufficient closed candles.
 - Indicator input contains invalid values.
 - Bid/ask is crossed, malformed or stale when depth is used.
@@ -40,6 +41,7 @@ Block new simulated positions when:
 
 ## Accounting and execution simulation
 
+- Entry requires a fresh, valid Binance Spot best bid/ask snapshot and uses the best ask plus adverse slippage.
 - Entry reserves quote cash equal to notional plus entry fee.
 - Partial and full exits return sale proceeds net of exit fee to quote cash.
 - Position market value plus free cash determines equity; unrealized PnL is reported separately.
