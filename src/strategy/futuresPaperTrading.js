@@ -8,6 +8,7 @@ export const FUTURES_PAPER_DEFAULTS = Object.freeze({
   maxLeverage: 5,
   allowShort: true,
   feeRate: 0.0004,
+  spreadRate: 0.0002,
   slippageRate: 0.0002,
   maintenanceMarginRate: 0.005,
   liquidationFeeRate: 0.005,
@@ -56,8 +57,12 @@ export function getFuturesPaperMetrics(state, prices = {}) {
   const open = state.positions.reduce((totals, position) => {
     const mark = Number(prices[position.symbol] ?? position.lastMarkPrice ?? position.entry);
     const direction = position.side === "LONG" ? 1 : -1;
-    const gross = (mark - position.entry) * direction * position.remainingQty;
-    const exitFee = Math.abs(mark * position.remainingQty) * state.settings.feeRate;
+    const exitCostRate = state.settings.slippageRate + state.settings.spreadRate / 2;
+    const estimatedExit = position.side === "LONG"
+      ? mark * (1 - exitCostRate)
+      : mark * (1 + exitCostRate);
+    const gross = (estimatedExit - position.entry) * direction * position.remainingQty;
+    const exitFee = Math.abs(estimatedExit * position.remainingQty) * state.settings.feeRate;
     totals.margin += position.margin;
     totals.unrealized += gross - exitFee;
     totals.grossUnrealized += gross;
@@ -92,9 +97,10 @@ function currentMark(market, now, maxAgeMs) {
 function applyExit(state, position, quantity, rawPrice, reason, candleTime) {
   if (!(quantity > 0) || quantity > position.remainingQty + 1e-10) return;
   const direction = position.side === "LONG" ? 1 : -1;
+  const executionCostRate = state.settings.slippageRate + state.settings.spreadRate / 2;
   const adverse = position.side === "LONG"
-    ? rawPrice * (1 - state.settings.slippageRate)
-    : rawPrice * (1 + state.settings.slippageRate);
+    ? rawPrice * (1 - executionCostRate)
+    : rawPrice * (1 + executionCostRate);
   const feeRate = state.settings.feeRate + (reason === "LIQUIDATION" ? state.settings.liquidationFeeRate : 0);
   const fee = Math.abs(adverse * quantity) * feeRate;
   const gross = (adverse - position.entry) * direction * quantity;
@@ -218,15 +224,16 @@ function openPosition(state, market, signal, now) {
 
   const metrics = getFuturesPaperMetrics(state);
   const riskBudget = metrics.equity * state.settings.riskPerTrade;
+  const executionCostRate = state.settings.slippageRate + state.settings.spreadRate / 2;
   const entryFill = long
-    ? entryPrice * (1 + state.settings.slippageRate)
-    : entryPrice * (1 - state.settings.slippageRate);
+    ? entryPrice * (1 + executionCostRate)
+    : entryPrice * (1 - executionCostRate);
   const stopFill = long
-    ? plan.stop * (1 - state.settings.slippageRate)
-    : plan.stop * (1 + state.settings.slippageRate);
+    ? plan.stop * (1 - executionCostRate)
+    : plan.stop * (1 + executionCostRate);
   const targetFill = long
-    ? plan.target2 * (1 - state.settings.slippageRate)
-    : plan.target2 * (1 + state.settings.slippageRate);
+    ? plan.target2 * (1 - executionCostRate)
+    : plan.target2 * (1 + executionCostRate);
   const riskPerUnit = Math.abs(entryFill - stopFill) +
     (Math.abs(entryFill) + Math.abs(stopFill)) * state.settings.feeRate;
   const rewardPerUnit = Math.abs(targetFill - entryFill) -
