@@ -1,0 +1,91 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { fetchFuturesHistoricalData, buildFuturesHistoricalSignals } from "./futuresHistoricalData.js";
+
+const INTERVAL = 300000;
+const T = Date.UTC(2026, 0, 1);
+const row = (openTime, price = 100) => [
+  openTime, String(price), String(price + 1), String(price - 1),
+  String(price + 0.2), "10", openTime + INTERVAL - 1
+];
+function response(data, ok = true, status = 200) {
+  return { ok, status, json: async () => data };
+}
+
+test("fetches and validates contract, mark-price and funding history using public endpoints", async () => {
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(new URL(url));
+    const parsed = new URL(url);
+    if (parsed.pathname.endsWith("/fundingRate")) {
+      return response([{ fundingTime: T + INTERVAL, fundingRate: "0.0001", markPrice: "100" }]);
+    }
+    return response([row(T), row(T + INTERVAL)]);
+  };
+  const result = await fetchFuturesHistoricalData({
+    symbols: ["BTCUSDT"], startTime: T, endTime: T + INTERVAL * 2 - 1, fetchImpl
+  });
+  assert.equal(result.source, "BINANCE_USDM_PUBLIC_HISTORICAL");
+  assert.equal(result.candlesBySymbol.BTCUSDT.length, 2);
+  assert.equal(result.markPriceCandlesBySymbol.BTCUSDT.length, 2);
+  assert.equal(result.fundingBySymbol.BTCUSDT[0].fundingRate, 0.0001);
+  assert.equal(calls.length, 3);
+  assert.ok(calls.some((url) => url.pathname === "/fapi/v1/markPriceKlines"));
+});
+
+test("paginates klines and funding without duplicate timestamps", async () => {
+  const calls = [];
+  const fetchImpl = async (url) => {
+    const parsed = new URL(url);
+    calls.push(parsed);
+    if (parsed.pathname.endsWith("/fundingRate")) {
+      const start = Number(parsed.searchParams.get("startTime"));
+      return response(start <= T ? [
+        { fundingTime: T + 10, fundingRate: "0.001" },
+        { fundingTime: T + 20, fundingRate: "0.002" }
+      ] : [{ fundingTime: T + 20, fundingRate: "0.002" }]);
+    }
+    const start = Number(parsed.searchParams.get("startTime"));
+    if (start <= T) return response([row(T), row(T + INTERVAL)]);
+    return response([row(T + INTERVAL), row(T + INTERVAL * 2)]);
+  };
+  const result = await fetchFuturesHistoricalData({
+    symbols: ["ETHUSDT"], startTime: T, endTime: T + INTERVAL * 3 - 1,
+    candleLimit: 2, fundingLimit: 1, includeMarkPrice: false, minCoveragePct: 99,
+    fetchImpl
+  });
+  assert.equal(result.candlesBySymbol.ETHUSDT.length, 3);
+  assert.equal(result.fundingBySymbol.ETHUSDT.length, 2);
+  assert.ok(calls.some((url) => Number(url.searchParams.get("startTime")) > T));
+});
+
+test("fails closed when historical candle coverage is below threshold", async () => {
+  const fetchImpl = async (url) => new URL(url).pathname.endsWith("/fundingRate")
+    ? response([])
+    : response([row(T)]);
+  await assert.rejects(() => fetchFuturesHistoricalData({
+    symbols: ["BTCUSDT"], startTime: T, endTime: T + INTERVAL * 3 - 1,
+    fetchImpl, includeMarkPrice: false, minCoveragePct: 99.5
+  }), /coverage is/);
+});
+
+test("rejects invalid symbols, intervals, ranges and page limits", async () => {
+  const fetchImpl = async () => response([]);
+  await assert.rejects(() => fetchFuturesHistoricalData({ symbols: ["BTCUSDC"], startTime: T, endTime: T + 1, fetchImpl }), /symbols/);
+  await assert.rejects(() => fetchFuturesHistoricalData({ symbols: ["BTCUSDT"], interval: "2m", startTime: T, endTime: T + 1, fetchImpl }), /interval/);
+  await assert.rejects(() => fetchFuturesHistoricalData({ symbols: ["BTCUSDT"], startTime: T, endTime: T, fetchImpl }), /time range/);
+  await assert.rejects(() => fetchFuturesHistoricalData({ symbols: ["BTCUSDT"], startTime: T, endTime: T + 1, candleLimit: 2000, fetchImpl }), /page limits/);
+});
+
+test("signal adapter never creates a decision before sufficient closed higher-timeframe history", () => {
+  const candles = Array.from({ length: 120 }, (_, i) => {
+    const openTime = T + i * INTERVAL;
+    const price = 100 + i * 0.1;
+    return { openTime, closeTime: openTime + INTERVAL - 1, open: price, high: price + 0.2,
+      low: price - 0.2, close: price + 0.1, volume: 10 };
+  });
+  const result = buildFuturesHistoricalSignals({ candlesBySymbol: { BTCUSDT: candles } });
+  assert.equal(result.diagnosticsBySymbol.BTCUSDT.evaluated, 120);
+  assert.equal(result.signalModel, "DETERMINISTIC_MULTI_TIMEFRAME_CLOSED_CANDLE");
+  assert.ok(result.signalsBySymbol.BTCUSDT.every((signal) => signal.signalCandleCloseTime <= candles.at(-1).closeTime));
+});
