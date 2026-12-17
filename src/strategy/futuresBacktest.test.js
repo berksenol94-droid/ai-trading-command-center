@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { runFuturesPaperBacktest } from "./futuresBacktest.js";
 import { FIVE_MINUTES } from "./backtest.js";
 
-function candle(index, overrides = {}) {
+function candle(index, overrides = {}, symbol = "BTCUSDT") {
   const openTime = index * FIVE_MINUTES;
   return {
-    symbol: "BTCUSDT", timeframe: "5m", source: "BINANCE_USDM_FUTURES",
+    symbol, timeframe: "5m", source: "BINANCE_USDM_FUTURES",
     openTime, closeTime: openTime + FIVE_MINUTES - 1,
     open: 100, high: 100.5, low: 99.8, close: 100.1,
     volume: 10, quoteVolume: 1000, tradeCount: 10,
@@ -94,4 +94,39 @@ test("strict Futures wrapper validates leverage ceiling and funding order", () =
       { symbol: "BTCUSDT", fundingTime: 1, fundingRate: 0, markPrice: 100, source: "BINANCE_USDM_FUTURES" }
     ] } }
   }), /funding history is malformed or unordered/);
+});
+
+test("caps aggregate isolated initial margin at available virtual equity", () => {
+  const symbols = ["BTCUSDT", "ETHUSDT"];
+  const candlesBySymbol = {};
+  const markPriceCandlesBySymbol = {};
+  for (const symbol of symbols) {
+    candlesBySymbol[symbol] = [0, 1, 2].map((index) =>
+      candle(index, { low: 99.8, high: 100.5, close: 100.1 }, symbol)
+    );
+    markPriceCandlesBySymbol[symbol] = candlesBySymbol[symbol].map((item) => ({
+      ...item, source: "BINANCE_USDM_MARK_PRICE"
+    }));
+  }
+  const report = runFuturesPaperBacktest({
+    candlesBySymbol,
+    markPriceCandlesBySymbol,
+    derivativesBySymbol: Object.fromEntries(symbols.map((symbol) => [symbol, { funding: [] }])),
+    startTime: 0,
+    endTime: 2 * FIVE_MINUTES - 1,
+    settings: { startingBalance: 100, maxLeverage: 5, targetLeverage: 1, maxOpenPositions: 2 },
+    evaluator: (market) => ({
+      symbol: market.symbol,
+      decision: "LONG",
+      tradePlan: {
+        entry: market.price,
+        stop: market.price - 1,
+        target1: market.price + 1.5,
+        target2: market.price + 3
+      }
+    })
+  });
+  const totalInitialMargin = report.trades.reduce((sum, trade) => sum + trade.initialMargin, 0);
+  assert.ok(totalInitialMargin <= 100 + 1e-6);
+  assert.ok(report.trades.every((trade) => trade.leverage === 1));
 });
