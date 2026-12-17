@@ -40,9 +40,11 @@ export async function runStoredSpotWalkForward({
     throw new Error("Stored Spot walk-forward accepts only LONG-only, 1x, risk-budget settings.");
   }
 
+  // buildWalkForwardWindows uses an exclusive end boundary; this API accepts
+  // the final candle close timestamp, so include its trailing millisecond.
   const windows = buildWalkForwardWindows({
     startTime,
-    endTime,
+    endTime: endTime + 1,
     warmupDays,
     testDays,
     stepDays
