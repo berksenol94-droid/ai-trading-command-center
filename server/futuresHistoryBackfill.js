@@ -21,7 +21,7 @@ export async function backfillFuturesMarketHistory({
   if (!store || typeof store.saveFuturesMarketBatch !== "function" ||
       !Array.isArray(symbols) || !symbols.length ||
       symbols.some((symbol) => !FUTURES_SYMBOLS.includes(symbol)) ||
-      !Number.isInteger(days) || days < 1 || days > 365 ||
+      !Number.isInteger(days) || days < 1 || days > 300 ||
       !Number.isInteger(pageLimit) || pageLimit < 1 || pageLimit > 1000 ||
       typeof fetchImpl !== "function" || typeof now !== "function") {
     throw new Error("Invalid Binance USD-M Futures history backfill configuration.");
@@ -102,8 +102,9 @@ export async function backfillFuturesMarketHistory({
       symbol, startTime: fromTime, endTime: toTime, limit: 1000
     }, fetchImpl);
     const fundingRates = parseFuturesFundingRates(fundingRows, symbol, capturedAt);
-    if (!fundingRates.length) {
-      throw new Error("No historical Futures funding settlements returned for " + symbol + ".");
+    if (fundingRates.length < minimumFundingRecords) {
+      throw new Error("Futures funding history coverage below 99.5% for " + symbol +
+        " (" + fundingRates.length + "/" + minimumFundingRecords + " records).");
     }
     const fundingSaved = await store.saveFuturesMarketBatch({ fundingRates });
     result.symbols[symbol] = {
