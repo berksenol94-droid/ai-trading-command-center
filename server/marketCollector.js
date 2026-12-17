@@ -23,7 +23,8 @@ function parseClosedCandles(rows, symbol, now) {
     candle.high >= candle.low &&
     [candle.open, candle.high, candle.low, candle.close].every((price) => price > 0) &&
     candle.volume >= 0 &&
-    candle.closeTime - candle.openTime < FIVE_MINUTES
+    candle.openTime % FIVE_MINUTES === 0 &&
+    candle.closeTime === candle.openTime + FIVE_MINUTES - 1
   );
 }
 
