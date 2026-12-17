@@ -33,7 +33,7 @@ The repository was not consistently a spot system. The UI and paper engine used 
 ## Known limitations that remain
 
 - Historical order-book depth and synchronized order-book event streams are not backfilled. Historical spread/slippage are proxies.
-- No exchange lot-size/tick-size/min-notional filter validation is yet applied to paper fills. This must be added before any real execution discussion.
+- Binance Spot LOT_SIZE/MARKET_LOT_SIZE and MIN_NOTIONAL/NOTIONAL validation is applied to paper fills; tick-size validation for price rounding is still not implemented.
 - Paper ledger is browser-local, not transactional server-side storage. It is suitable for controlled observation, not unattended 24/7 monitoring.
 - The legacy optional Futures read-only account adapter/panel remains in the repository, clearly labelled as legacy and not used by the spot strategy. It is not needed for the core free workflow.
 - Some optional market-intelligence adapters are Futures/perpetual-oriented and remain contextual only. They must not affect spot signals unless separately validated.
