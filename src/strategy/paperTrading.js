@@ -37,19 +37,25 @@ export function createPaperState(overrides = {}) {
 }
 
 export function getPaperMetrics(state, prices = {}) {
-  const unrealized = state.positions.reduce((sum, position) => {
+  const positionValues = state.positions.reduce((totals, position) => {
     const price = Number(prices[position.symbol] ?? position.lastPrice ?? position.entry);
     const direction = position.side === "LONG" ? 1 : -1;
     const marketValue = position.side === "LONG" ? price * position.remainingQty : (price - position.entry) * direction * position.remainingQty;
+    const grossPnl = (price - position.entry) * direction * position.remainingQty;
     const exitFee = Math.abs(price * position.remainingQty) * state.settings.feeRate;
-    return sum + marketValue - exitFee;
+    totals.marketValue += marketValue;
+    totals.unrealizedPnl += grossPnl - exitFee;
+    return totals;
+  }, { marketValue: 0, unrealizedPnl: 0 });
+  const equity = state.balance + positionValues.marketValue - state.positions.reduce((sum, position) => {
+    const price = Number(prices[position.symbol] ?? position.lastPrice ?? position.entry);
+    return sum + Math.abs(price * position.remainingQty) * state.settings.feeRate;
   }, 0);
-  const equity = state.balance + unrealized;
   const peak = Math.max(state.peakEquity || state.initialBalance, equity);
   return {
     balance: round(state.balance, 4),
     equity: round(equity, 4),
-    unrealizedPnl: round(unrealized, 4),
+    unrealizedPnl: round(positionValues.unrealizedPnl, 4),
     realizedPnl: round(state.balance - state.initialBalance, 4),
     returnPct: round(((equity / state.initialBalance) - 1) * 100, 3),
     drawdownPct: round(peak > 0 ? ((peak - equity) / peak) * 100 : 0, 3),
