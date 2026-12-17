@@ -26,6 +26,7 @@ export function createLatestWriteQueue(write, { onSuccess = () => {}, onError = 
 
   return {
     enqueue(value) {
+      if (!enabled) return;
       pending = value;
       void drain();
     },
