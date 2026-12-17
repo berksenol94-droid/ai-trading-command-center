@@ -19,6 +19,15 @@ test("builds Futures snapshot from closed contract candles and mark/funding cont
   const snapshot = await buildFuturesMarketSnapshot({
     now: () => NOW,
     fetchImpl: async (url) => {
+      if (url.pathname.endsWith("/markPriceKlines")) {
+        return { ok: true, json: async () => rowsFor("5m") };
+      }
+      if (url.pathname.endsWith("/fundingRate")) {
+        return { ok: true, json: async () => [{
+          symbol: url.searchParams.get("symbol"), fundingTime: NOW - 8 * 3600000,
+          fundingRate: "0.0001", markPrice: "101"
+        }] };
+      }
       if (url.pathname.endsWith("/premiumIndex")) {
         return { ok: true, json: async () => ({
           symbol: url.searchParams.get("symbol"), markPrice: "101",
@@ -35,6 +44,8 @@ test("builds Futures snapshot from closed contract candles and mark/funding cont
   assert.equal(snapshot.symbols.length, 4);
   assert.equal(snapshot.symbols[0].markPrice, 101);
   assert.equal(snapshot.symbols[0].fundingRate, 0.0001);
+  assert.equal(snapshot.symbols[0].markCandles.length, 59);
+  assert.equal(snapshot.symbols[0].funding.length, 1);
   assert.equal(snapshot.symbols[0].timeframes["4h"].ema20 !== undefined, true);
 });
 
@@ -44,6 +55,12 @@ test("fails closed when any Futures timeframe feed is unavailable", async () => 
     fetchImpl: async (url) => {
       if (url.searchParams.get("interval") === "4h" && url.searchParams.get("symbol") === "WIFUSDT") {
         throw new Error("temporary outage");
+      }
+      if (url.pathname.endsWith("/markPriceKlines")) {
+        return { ok: true, json: async () => rowsFor("5m") };
+      }
+      if (url.pathname.endsWith("/fundingRate")) {
+        return { ok: true, json: async () => [] };
       }
       if (url.pathname.endsWith("/premiumIndex")) {
         return { ok: true, json: async () => ({
