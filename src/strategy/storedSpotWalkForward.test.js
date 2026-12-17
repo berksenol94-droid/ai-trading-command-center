@@ -67,7 +67,7 @@ test("rejects low shared timestamp coverage even when each symbol passes individ
 });
 
 test("runs a complete out-of-sample Spot fold and reports coverage", async () => {
-  const shortEnd = start + 2 * DAY - 1;
+  const shortEnd = start + 2 * DAY + FIVE_MINUTES - 1;
   const candles = Array.from({ length: 2 * DAY / FIVE_MINUTES }, (_, index) => {
     const openTime = start + index * FIVE_MINUTES;
     return {
