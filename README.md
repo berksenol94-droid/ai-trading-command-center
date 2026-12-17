@@ -55,7 +55,7 @@ The optional legacy Futures account panel is read-only and is not used by the sp
 - Walk-forward runner: 15-day warm-up plus three independent 30-day out-of-sample folds, BTC/ETH/SOL, spot candles, LONG-only, 1x. The GitHub Actions workflow uploads a JSON report artifact when manually dispatched or triggered from main.
 - Data quality: duplicate rows are removed; missing 5m bars and coverage are reported; the run fails closed below 99.5% coverage.
 - Signal at completed candle close; historical entry no earlier than the next 5m candle open.
-- Reports include return, drawdown, win rate, profit factor, trades, symbol, side and market-regime attribution where applicable.
+- Reports include return, drawdown, win rate, profit factor, trades, symbol, side, market-regime attribution and a fee/slippage-adjusted equal-weight buy-and-hold benchmark.
 - No 95% win rate or profitability is promised. Promote a strategy only after sufficiently large, unseen out-of-sample samples show positive after-cost expectancy and acceptable drawdown.
 
 ### Important limitations
