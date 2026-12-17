@@ -1,14 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import FuturesPaperPanel from "./FuturesPaperPanel.jsx";
-import { calculateIndicators } from "../server/indicators.js";
 import { evaluateMarket } from "./strategy/scanner.js";
 import { analyzeDailyStructure } from "./strategy/dailyStructure.js";
-import { parseSpotSymbolFilters } from "./strategy/spotFilters.js";
 import { DAY_MS } from "./strategy/backtest.js";
 import { runStoredFuturesWalkForward } from "./strategy/storedFuturesWalkForward.js";
 
-const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"];
-const BACKTEST_SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
 const formatCompact = (value) => value == null || !Number.isFinite(value)
   ? "—"
   : new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 }).format(value);
@@ -26,80 +22,6 @@ const currency = (value, digits = 2) =>
   value == null || !Number.isFinite(value) ? "—"
     : new Intl.NumberFormat("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
 const dateLabel = (value) => new Date(value).toLocaleString("tr-TR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
-
-async function fetchBinanceSpotFilters() {
-  const url = new URL("https://data-api.binance.vision/api/v3/exchangeInfo");
-  url.searchParams.set("symbols", JSON.stringify(SYMBOLS));
-  const response = await fetch(url);
-  if (!response.ok) throw new Error("Binance Spot exchangeInfo HTTP " + response.status);
-  const payload = await response.json();
-  if (!Array.isArray(payload.symbols)) throw new Error("Binance Spot exchangeInfo formatı geçersiz.");
-  return Object.fromEntries(payload.symbols.map((item) => [item.symbol, parseSpotSymbolFilters(item)]));
-}
-
-async function fetchBinanceDepthSnapshot(symbol) {
-  const url = new URL("https://data-api.binance.vision/api/v3/depth");
-  url.searchParams.set("symbol", symbol);
-  url.searchParams.set("limit", "20");
-  const response = await fetch(url);
-  if (!response.ok) throw new Error("Binance depth " + symbol + " HTTP " + response.status);
-  const payload = await response.json();
-  const bids = (payload.bids || []).slice(0, 10).map(([price, quantity]) => [Number(price), Number(quantity)]);
-  const asks = (payload.asks || []).slice(0, 10).map(([price, quantity]) => [Number(price), Number(quantity)]);
-  if (!bids.length || !asks.length || ![...bids, ...asks].every(([price, quantity]) =>
-    Number.isFinite(price) && price > 0 && Number.isFinite(quantity) && quantity > 0
-  )) throw new Error("Binance depth " + symbol + " geçersiz.");
-  const bestBid = Math.max(...bids.map(([price]) => price));
-  const bestAsk = Math.min(...asks.map(([price]) => price));
-  if (!(bestAsk > bestBid)) throw new Error("Binance depth " + symbol + " crossed/invalid book.");
-  const bidDepth10Usd = bids.reduce((sum, [price, quantity]) => sum + price * quantity, 0);
-  const askDepth10Usd = asks.reduce((sum, [price, quantity]) => sum + price * quantity, 0);
-  const total = bidDepth10Usd + askDepth10Usd;
-  return {
-    bestBid,
-    bestAsk,
-    spreadPct: ((bestAsk - bestBid) / ((bestAsk + bestBid) / 2)) * 100,
-    bidDepth10Usd,
-    askDepth10Usd,
-    depthImbalance: total > 0 ? (bidDepth10Usd - askDepth10Usd) / total : null,
-    lastUpdateId: Number(payload.lastUpdateId),
-    observedAt: Date.now()
-  };
-}
-
-async function fetchHistoricalCandles(symbol, startTime, endTime) {
-  const candles = [];
-  let cursor = startTime;
-  let pages = 0;
-  while (cursor <= endTime && pages < 20) {
-    const url = new URL("https://data-api.binance.vision/api/v3/klines");
-    url.searchParams.set("symbol", symbol);
-    url.searchParams.set("interval", "5m");
-    url.searchParams.set("startTime", String(cursor));
-    url.searchParams.set("endTime", String(endTime));
-    url.searchParams.set("limit", "1000");
-    const response = await fetch(url);
-    if (!response.ok) throw new Error("Binance geçmiş veri " + symbol + " HTTP " + response.status);
-    const rows = await response.json();
-    if (!Array.isArray(rows)) throw new Error(symbol + " için geçmiş mum verisi geçersiz.");
-    if (!rows.length) break;
-    for (const row of rows) {
-      const candle = {
-        openTime: Number(row[0]), open: Number(row[1]), high: Number(row[2]),
-        low: Number(row[3]), close: Number(row[4]), volume: Number(row[5]), closeTime: Number(row[6])
-      };
-      if (Object.values(candle).every(Number.isFinite) && candle.closeTime < Date.now()) candles.push(candle);
-    }
-    const next = Number(rows[rows.length - 1][0]) + 5 * 60 * 1000;
-    if (!(next > cursor)) throw new Error(symbol + " geçmiş veri sayfalamasında ilerleme olmadı.");
-    cursor = next;
-    pages += 1;
-    if (rows.length < 1000) break;
-  }
-  if (pages >= 20 && cursor <= endTime) throw new Error(symbol + " geçmiş veri indirme sayfa sınırına ulaştı.");
-  const unique = new Map(candles.map((candle) => [candle.openTime, candle]));
-  return [...unique.values()].sort((a, b) => a.openTime - b.openTime);
-}
 
 function PriceChart({ candles = [] }) {
   const points = useMemo(() => {
@@ -143,12 +65,6 @@ function App() {
   const [backtestLoading, setBacktestLoading] = useState(false);
   const [backtestError, setBacktestError] = useState("");
   const [backtestResult, setBacktestResult] = useState(null);
-  const [derivativesBacktestResult, setDerivativesBacktestResult] = useState(null);
-  const [storageReady] = useState(() => {
-    try { const key = "__paper_storage_test__"; localStorage.setItem(key, "1"); localStorage.removeItem(key); return true; }
-    catch { return false; }
-  });
-
   const loadMarket = useCallback(async () => {
     setRefreshing(true);
     try {
@@ -263,7 +179,6 @@ function App() {
     setBacktestLoading(true);
     setBacktestError("");
     setBacktestResult(null);
-    setDerivativesBacktestResult(null);
     try {
       const intervalMs = 5 * 60 * 1000;
       const endTime = Math.floor(Date.now() / intervalMs) * intervalMs - 1;
@@ -305,7 +220,7 @@ function App() {
     <header className="topbar"><div className="brand"><div className="brand-mark">A</div><div><div className="brand-name">TRADING COMMAND CENTER</div><div className="brand-subtitle">AI destekli piyasa analizi</div></div></div><div className="top-status"><span className="status-pill"><i className="pulse-dot" /> FUTURES PUBLIC DATA</span><span className="status-pill paper-pill">FUTURES PAPER · LIVE OFF</span></div></header>
     <FuturesPaperPanel />
     <section className="hero"><div><div className="eyebrow">MARKET OVERVIEW / USDT-M FUTURES</div><h1>Piyasa Komuta Merkezi</h1><p>Binance USDT-M Futures fiyatlarını, funding oranlarını ve mark-price verilerini izle; stratejileri yalnızca sanal bakiyeyle test et.</p></div><div className="hero-actions"><div className="updated">Son veri alımı <strong>{updatedAt}</strong></div><button className="secondary-button" onClick={() => loadMarket(true)} disabled={refreshing}>{refreshing ? "Yenileniyor…" : "↻ Veriyi yenile"}</button></div></section>
-    <section className="safety-strip"><div className="safety-icon">✓</div><div><strong>Güvenli test modu</strong><span>Üst bölümde Binance USDⓈ-M Futures için ayrı sanal LONG/SHORT motoru bulunur. Aşağıdaki Spot analiz alanı eski modüldür. Hiçbir bölüm gerçek emir, para transferi veya çekim yapmaz.</span></div></section>
+    <section className="safety-strip"><div className="safety-icon">✓</div><div><strong>Güvenli test modu</strong><span>Futures Paper Trading paneli, analiz ekranı ve tarihsel doğrulama aynı Binance USDⓈ-M Futures verisini kullanır. Tüm işlemler sanaldır; gerçek emir, para transferi veya çekim yapılmaz.</span></div></section>
     <section className="section-block"><div className="section-heading"><div><div className="eyebrow">WATCHLIST</div><h2>Takip edilen piyasalar</h2></div><span className="muted">{snapshot?.source || "Binance public API"}</span></div><div className="market-grid">{SYMBOLS.map((symbol) => {
       const item = snapshot?.symbols?.find((entry) => entry.symbol === symbol); const active = selectedSymbol === symbol;
       return <button key={symbol} className={"market-card" + (active ? " active" : "")} onClick={() => { setSelectedSymbol(symbol); setAnalysis(null); setAiError(""); }}>
