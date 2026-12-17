@@ -79,3 +79,22 @@ test("rejects a Futures backfill with less than 99.5 percent closed candle cover
     logger: { info() {} }
   }), /coverage below 99.5%/);
 });
+
+test("skips startup backfill when persisted Futures history already meets coverage thresholds", async () => {
+  let fetchCalls = 0;
+  const report = await backfillFuturesMarketHistory({
+    store: {
+      async saveFuturesMarketBatch() { throw new Error("complete history must not be rewritten"); },
+      async getFuturesHistoryCoverage() {
+        return { contractCandles: 288, markPriceCandles: 288, fundingRecords: 3 };
+      }
+    },
+    symbols: ["BTCUSDT"],
+    days: 1,
+    now: () => NOW,
+    fetchImpl: async () => { fetchCalls += 1; throw new Error("no network call expected"); }
+  });
+  assert.equal(report.symbols.BTCUSDT.skipped, true);
+  assert.equal(report.symbols.BTCUSDT.pages, 0);
+  assert.equal(fetchCalls, 0);
+});
