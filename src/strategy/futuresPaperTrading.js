@@ -157,7 +157,20 @@ function updatePosition(state, position, market, now) {
   if (position.dataGapPaused) return;
   applyFunding(state, position, market, now);
   const contracts = new Map((market?.candles || []).map((item) => [item.closeTime, item]));
-  const marks = (market?.markCandles || [])
+  const availableMarks = Array.isArray(market?.markCandles) ? market.markCandles : [];
+  const latestMarkCandle = availableMarks.at(-1);
+  if (!latestMarkCandle || now - latestMarkCandle.closeTime > 10 * 60 * 1000) {
+    state.enabled = false;
+    position.dataGapPaused = true;
+    record(state, "DATA_GAP_PAUSE",
+      position.symbol + " Futures position paused: mark-price candle feed is stale.", {
+        symbol: position.symbol,
+        latestMarkCloseTime: latestMarkCandle?.closeTime ?? null,
+        now
+      });
+    return;
+  }
+  const marks = availableMarks
     .filter((item) => finite(item?.closeTime) && item.closeTime > position.lastMarkCandleTime)
     .sort((a, b) => a.closeTime - b.closeTime);
   let expectedOpenTime = position.lastMarkCandleTime + 1;
