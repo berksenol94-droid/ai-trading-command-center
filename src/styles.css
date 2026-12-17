@@ -40,3 +40,16 @@
 /* Private Binance account read-only panel */
 .account-panel{margin:0 0 18px}.account-login{margin:12px 0}.account-login p{color:#91a5b8;font-size:11px;line-height:1.6}.account-login .ai-controls input{flex:1;min-width:180px;background:#0c1724;border:1px solid #2a3b50;border-radius:8px;padding:11px 12px;color:#e4edf5;font:11px 'DM Mono',monospace;outline:none}.account-login .ai-controls input:focus{border-color:#4bd5bd}.account-actions{display:flex;align-items:center;justify-content:flex-end;gap:9px;flex-wrap:wrap;margin-top:12px}.account-actions span{margin-right:auto;color:#748ba0;font-size:9px}.account-panel .paper-safety-note{margin-top:12px}
 @media(max-width:620px){.account-login .ai-controls{align-items:stretch;flex-direction:column}.account-login .ai-controls input{width:100%;box-sizing:border-box}.account-actions{justify-content:flex-start}.account-actions span{width:100%}}
+
+
+/* Installable Progressive Web App controls */
+.pwa-install-wrap{position:fixed;right:18px;bottom:18px;z-index:1000;display:flex;flex-direction:column;align-items:flex-end;gap:9px}
+.pwa-install-button{display:flex;align-items:center;gap:8px;padding:12px 16px;border:1px solid #4bd5bd;border-radius:999px;background:#10332f;color:#c8fff0;font:600 11px 'DM Mono',monospace;letter-spacing:.2px;box-shadow:0 8px 28px #0008;cursor:pointer}
+.pwa-install-button:hover{background:#17443d;transform:translateY(-1px)}
+.pwa-install-button span{font-size:17px;line-height:10px}
+.pwa-install-help{position:relative;width:min(310px,calc(100vw - 36px));padding:16px;background:#101e2c;border:1px solid #35516a;border-radius:12px;color:#dce7f1;box-shadow:0 12px 36px #0009;font-size:11px;line-height:1.6}
+.pwa-install-help>button{position:absolute;right:9px;top:6px;border:0;background:none;color:#9eb1c4;font-size:22px;cursor:pointer}
+.pwa-install-help strong{display:block;margin:0 20px 8px 0;color:#7de0c5;font-size:12px}
+.pwa-install-help p{margin:7px 0;color:#a9bac9}
+.pwa-installed{position:fixed;right:18px;bottom:18px;z-index:999;padding:9px 13px;border:1px solid #286858;border-radius:999px;background:#102b28;color:#8ce0c7;font:9px 'DM Mono',monospace}
+@media(max-width:620px){.pwa-install-wrap{right:12px;bottom:12px}.pwa-install-button{padding:11px 13px}.pwa-installed{right:12px;bottom:12px}}
