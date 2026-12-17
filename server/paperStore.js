@@ -370,6 +370,27 @@ export function createPaperStore(db) {
         if (ownsClient) client.release();
       }
     },
+    async getFuturesHistoryCoverage({ symbol, fromTime, toTime } = {}) {
+      if (!["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"].includes(symbol) ||
+          !Number.isSafeInteger(fromTime) || !Number.isSafeInteger(toTime) ||
+          fromTime < 0 || toTime <= fromTime) {
+        throw new Error("Invalid Futures history coverage query.");
+      }
+      await ensureSchema();
+      const result = await db.query(
+        "SELECT " +
+        "(SELECT COUNT(*) FROM futures_market_candles WHERE symbol=$1 AND timeframe='5m' AND open_time >= $2 AND open_time <= $3) AS contract_count, " +
+        "(SELECT COUNT(*) FROM futures_mark_price_candles WHERE symbol=$1 AND timeframe='5m' AND open_time >= $2 AND open_time <= $3) AS mark_count, " +
+        "(SELECT COUNT(*) FROM futures_funding_rates WHERE symbol=$1 AND funding_time >= $2 AND funding_time <= $3) AS funding_count",
+        [symbol, fromTime, toTime]
+      );
+      const row = result.rows?.[0] || {};
+      return {
+        contractCandles: Number(row.contract_count || 0),
+        markPriceCandles: Number(row.mark_count || 0),
+        fundingRecords: Number(row.funding_count || 0)
+      };
+    },
     async getFuturesCandles({ symbol, fromTime, toTime, limit = 5000 } = {}) {
       if (!["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"].includes(symbol) ||
           !Number.isSafeInteger(fromTime) || !Number.isSafeInteger(toTime) ||
