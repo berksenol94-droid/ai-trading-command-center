@@ -128,3 +128,23 @@ test("paper event timestamp rejects out-of-range numeric dates without aborting 
   });
   assert.equal(eventParams[4], null);
 });
+
+
+test("paper snapshot uses a transaction with a direct PostgreSQL client", async () => {
+  const calls = [];
+  const client = {
+    async query(sql) {
+      calls.push(sql);
+      if (sql.startsWith("INSERT INTO paper_state")) return { rows: [{ state: { mode: "PAPER_ONLY" }, updated_at: "now" }] };
+      return { rows: [], rowCount: 1 };
+    }
+  };
+  const store = createPaperStore(client);
+  await store.saveSnapshot({
+    mode: "PAPER_ONLY", positions: [], trades: [],
+    events: [{ id: "evt-direct-client", type: "OPEN" }]
+  });
+  assert.ok(calls.includes("BEGIN"));
+  assert.ok(calls.includes("COMMIT"));
+  assert.ok(!calls.includes("ROLLBACK"));
+});
