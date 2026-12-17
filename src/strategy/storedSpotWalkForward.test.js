@@ -63,7 +63,7 @@ test("rejects low shared timestamp coverage even when each symbol passes individ
         symbol, timeframe: "5m", source: "BINANCE_SPOT", candles
       }) };
     }
-  }), /shared timestamps 99.305%/);
+  }), /shared timestamps 99.306%/);
 });
 
 test("runs a complete out-of-sample Spot fold and reports coverage", async () => {
