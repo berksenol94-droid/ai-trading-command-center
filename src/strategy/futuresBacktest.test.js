@@ -40,7 +40,7 @@ test("strict Futures wrapper runs a virtual LONG and applies funding and mark-pr
   }));
   const funding = [{
     symbol: "BTCUSDT",
-    fundingTime: rows[1].closeTime,
+    fundingTime: rows[2].closeTime,
     fundingRate: 0.0001,
     markPrice: 100,
     source: "BINANCE_USDM_FUTURES"
