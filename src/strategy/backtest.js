@@ -6,7 +6,7 @@ export const BACKTEST_DEFAULTS = Object.freeze({
   startingBalance: 100,
   riskPerTrade: 0.005,
   dailyLossLimit: 0.015,
-  maxLeverage: 20,
+  maxLeverage: 3,
   feeRate: 0.0004,
   slippageRate: 0.0002,
   maxOpenPositions: 3,
@@ -213,9 +213,16 @@ export function runBacktest({
   const signalDiagnostics = {
     evaluatedCandles: 0,
     technicalCandidates: 0,
+    technicalLongCandidates: 0,
+    technicalShortCandidates: 0,
+    finalLongSignals: 0,
+    finalShortSignals: 0,
+    longFilteredByDerivatives: 0,
+    shortFilteredByDerivatives: 0,
     derivativesConfirmed: 0,
     derivativesFiltered: 0,
     derivativesDataIncomplete: 0,
+    dataIncompleteWaits: 0,
     otherWaits: 0
   };
   let lastMarks = {};
@@ -403,10 +410,23 @@ export function runBacktest({
         : null;
       const signal = evaluator(market, derivatives);
       signalDiagnostics.evaluatedCandles += 1;
-      if (["LONG", "SHORT"].includes(signal?.technicalDecision ?? signal?.decision)) signalDiagnostics.technicalCandidates += 1;
+      const technicalDecision = signal?.technicalDecision ?? signal?.decision;
+      if (technicalDecision === "LONG") {
+        signalDiagnostics.technicalCandidates += 1;
+        signalDiagnostics.technicalLongCandidates += 1;
+      } else if (technicalDecision === "SHORT") {
+        signalDiagnostics.technicalCandidates += 1;
+        signalDiagnostics.technicalShortCandidates += 1;
+      }
+      if (signal?.decision === "LONG") signalDiagnostics.finalLongSignals += 1;
+      else if (signal?.decision === "SHORT") signalDiagnostics.finalShortSignals += 1;
       if (signal?.status === "DERIVATIVES_CONFIRMED_PAPER_SIGNAL") signalDiagnostics.derivativesConfirmed += 1;
-      else if (signal?.status === "DERIVATIVES_FILTERED") signalDiagnostics.derivativesFiltered += 1;
-      else if (signal?.status === "DERIVATIVES_DATA_INCOMPLETE") signalDiagnostics.derivativesDataIncomplete += 1;
+      else if (signal?.status === "DERIVATIVES_FILTERED") {
+        signalDiagnostics.derivativesFiltered += 1;
+        if (technicalDecision === "LONG") signalDiagnostics.longFilteredByDerivatives += 1;
+        if (technicalDecision === "SHORT") signalDiagnostics.shortFilteredByDerivatives += 1;
+      } else if (signal?.status === "DERIVATIVES_DATA_INCOMPLETE") signalDiagnostics.derivativesDataIncomplete += 1;
+      else if (signal?.status === "DATA_INCOMPLETE") signalDiagnostics.dataIncompleteWaits += 1;
       else if (signal?.decision === "WAIT") signalDiagnostics.otherWaits += 1;
       if (["LONG", "SHORT"].includes(signal?.decision) && signal.tradePlan) pending[symbol] = signal;
     }
