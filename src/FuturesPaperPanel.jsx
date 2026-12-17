@@ -112,7 +112,7 @@ export default function FuturesPaperPanel() {
     (snapshot?.symbols || []).map((market) => [market.symbol, market.markPrice])
   ), [snapshot]);
   const metrics = useMemo(() => getFuturesPaperMetrics(state, prices), [state, prices]);
-  const dataGapEvent = state.events.find((event) => event.type === "DATA_GAP_PAUSE") || null;
+  const dataGapEvent = state.positions.some((position) => position.dataGapPaused) ? (state.events.find((event) => event.type === "DATA_GAP_PAUSE") || null) : null;
   const dataGapEvent = state.events.find((event) => event.type === "DATA_GAP_PAUSE");
   const signals = snapshot?.symbols?.map((market) => ({
     symbol: market.symbol,
