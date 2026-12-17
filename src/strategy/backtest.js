@@ -377,7 +377,7 @@ export function runBacktest({
     const date = new Date(time).toISOString().slice(0, 10);
     if (date !== currentDay) {
       currentDay = date;
-      dayStartEquity = currentEquity(balance, positions, lastMarks, settings.feeRate);
+      dayStartEquity = currentEquity(balance, positions, lastMarks, settings.feeRate, spotMode);
       dailyLocked = false;
       for (const symbol of symbols) delete pending[symbol];
     }
@@ -444,7 +444,7 @@ export function runBacktest({
     }
 
     lastMarks = Object.fromEntries(symbols.map((symbol) => [symbol, bars[symbol].close]));
-    const equity = currentEquity(balance, positions, lastMarks, settings.feeRate);
+    const equity = currentEquity(balance, positions, lastMarks, settings.feeRate, spotMode);
     peakEquity = Math.max(peakEquity, equity);
     if (peakEquity > 0) maxDrawdownPct = Math.max(maxDrawdownPct, ((peakEquity - equity) / peakEquity) * 100);
     if (equity <= dayStartEquity * (1 - settings.dailyLossLimit)) dailyLocked = true;
