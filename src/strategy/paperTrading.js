@@ -75,7 +75,7 @@ function recordEvent(state, type, message, details = {}) {
 function cryptoId() {
   return globalThis.crypto?.randomUUID?.() || "paper-" + Date.now() + "-" + Math.random().toString(36).slice(2, 9);
 }
-function getPrice(market) { return Number(market?.price); }
+function getPrice(market) { return Number(market?.binanceBook?.bestAsk ?? market?.price); }
 function getLastCandle(market) {
   const candles = market?.candles || [];
   return candles.length ? candles[candles.length - 1] : null;
