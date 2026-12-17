@@ -42,7 +42,7 @@ test("collector skips overlapping runs and recovers after a failed request", asy
     now: () => NOW,
     fetchImpl: async () => {
       calls += 1;
-      if (calls === 1) { await pending; throw new Error("temporary outage"); }
+      if (calls <= 2) { await pending; throw new Error("temporary outage"); }
       return { ok: true, json: async () => [] };
     },
     logger: { warn() {} }
