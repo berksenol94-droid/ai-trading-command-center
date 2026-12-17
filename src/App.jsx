@@ -28,7 +28,7 @@ const currency = (value, digits = 2) =>
 const dateLabel = (value) => new Date(value).toLocaleString("tr-TR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
 async function fetchBinanceSpotFilters() {
-  const url = new URL("https://api.binance.com/api/v3/exchangeInfo");
+  const url = new URL("https://data-api.binance.vision/api/v3/exchangeInfo");
   url.searchParams.set("symbols", JSON.stringify(SYMBOLS));
   const response = await fetch(url);
   if (!response.ok) throw new Error("Binance Spot exchangeInfo HTTP " + response.status);
@@ -38,7 +38,7 @@ async function fetchBinanceSpotFilters() {
 }
 
 async function fetchBinanceDepthSnapshot(symbol) {
-  const url = new URL("https://api.binance.com/api/v3/depth");
+  const url = new URL("https://data-api.binance.vision/api/v3/depth");
   url.searchParams.set("symbol", symbol);
   url.searchParams.set("limit", "20");
   const response = await fetch(url);
@@ -72,7 +72,7 @@ async function fetchHistoricalCandles(symbol, startTime, endTime) {
   let cursor = startTime;
   let pages = 0;
   while (cursor <= endTime && pages < 20) {
-    const url = new URL("https://api.binance.com/api/v3/klines");
+    const url = new URL("https://data-api.binance.vision/api/v3/klines");
     url.searchParams.set("symbol", symbol);
     url.searchParams.set("interval", "5m");
     url.searchParams.set("startTime", String(cursor));
@@ -186,7 +186,7 @@ function App() {
       const symbols = await Promise.all(SYMBOLS.map(async (symbol) => {
         const [frames, binanceBook] = await Promise.all([
           Promise.all(timeframes.map(async (interval) => {
-          const url = new URL("https://api.binance.com/api/v3/klines");
+          const url = new URL("https://data-api.binance.vision/api/v3/klines");
           url.searchParams.set("symbol", symbol);
           url.searchParams.set("interval", interval);
           url.searchParams.set("limit", "160");
