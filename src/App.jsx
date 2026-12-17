@@ -3,10 +3,8 @@ import FuturesPaperPanel from "./FuturesPaperPanel.jsx";
 import { calculateIndicators } from "../server/indicators.js";
 import { evaluateMarket } from "./strategy/scanner.js";
 import { analyzeDailyStructure } from "./strategy/dailyStructure.js";
-import { createFuturesPaperState, getFuturesPaperMetrics, processFuturesPaperSnapshot, closeFuturesPaperPosition } from "./strategy/futuresPaperTrading.js";
 import { parseSpotSymbolFilters } from "./strategy/spotFilters.js";
-import { runBacktest as runHistoricalBacktest, DAY_MS } from "./strategy/backtest.js";
-import { createLatestWriteQueue } from "./strategy/latestWriteQueue.js";
+import { DAY_MS } from "./strategy/backtest.js";
 import { runStoredFuturesWalkForward } from "./strategy/storedFuturesWalkForward.js";
 
 const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"];
@@ -123,10 +121,6 @@ function decisionClass(decision) { return decision === "LONG" ? "signal-long" : 
 function App() {
   const [snapshot, setSnapshot] = useState(null);
   const [health, setHealth] = useState(null);
-  const [accountTokenInput, setAccountTokenInput] = useState("");
-  const [accountData, setAccountData] = useState(null);
-  const [accountError, setAccountError] = useState("");
-  const [accountLoading, setAccountLoading] = useState(false);
   const [intelligence, setIntelligence] = useState(null);
   const [intelligenceError, setIntelligenceError] = useState("");
   const [intelligenceLoading, setIntelligenceLoading] = useState(false);
@@ -146,30 +140,6 @@ function App() {
   const [analysis, setAnalysis] = useState(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState("");
-  const [paperState, setPaperState] = useState(() => {
-    try { const saved = localStorage.getItem("ai-trading-paper-futures-v1"); return saved ? JSON.parse(saved) : createFuturesPaperState(); }
-    catch { return createFuturesPaperState(); }
-  });
-  const [paperStorageError, setPaperStorageError] = useState("");
-  const [paperRemoteStatus, setPaperRemoteStatus] = useState("LOCAL_ONLY");
-  const paperRemoteReady = useRef(false);
-  const paperRemoteWriter = useRef(null);
-  if (!paperRemoteWriter.current) {
-    paperRemoteWriter.current = createLatestWriteQueue(async (state, { signal }) => {
-      const response = await fetch("/api/paper/state", {
-        method: "PUT", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
-        body: JSON.stringify({ state }), signal
-      });
-      if (!response.ok) throw new Error("Sunucu Paper Trading kaydı güncellenemedi.");
-    }, {
-      onSuccess: () => setPaperRemoteStatus("CONNECTED"),
-      onError: (err) => {
-        setPaperRemoteStatus("ERROR");
-        setPaperStorageError(err.message || "Sunucu Paper Trading kaydı güncellenemedi.");
-      }
-    });
-    paperRemoteWriter.current.disable();
-  }
   const [backtestLoading, setBacktestLoading] = useState(false);
   const [backtestError, setBacktestError] = useState("");
   const [backtestResult, setBacktestResult] = useState(null);
@@ -192,8 +162,6 @@ function App() {
         ...market,
         dailyAnalysis: analyzeDailyStructure(market.dailyCandles || [])
       }));
-      const nextSignals = symbols.map((market) => evaluateMarket(market));
-      setPaperState((previous) => processFuturesPaperSnapshot(previous, symbols, nextSignals, Date.now()));
       setSnapshot({ ...payload, symbols });
       setError("");
     } catch (err) { setError(err.message || "Binance Futures public veri bağlantısı başarısız."); }
@@ -203,50 +171,6 @@ function App() {
     try { const response = await fetch("/api/health"); if (response.ok) setHealth(await response.json()); }
     catch { setHealth(null); }
   }, []);
-  const loadPrivateAccount = useCallback(async () => {
-    setAccountLoading(true);
-    try {
-      const response = await fetch("/api/account/binance", { credentials: "same-origin", headers: { "Accept": "application/json" } });
-      const payload = await response.json();
-      if (!response.ok) { if (response.status !== 401) throw new Error(payload.message || "Binance hesabı okunamadı."); setAccountData(null); setAccountError(""); return; }
-      setAccountData(payload);
-      setAccountError("");
-    } catch (err) {
-      setAccountData(null);
-      setAccountError(err.message || "Binance hesap bağlantısı kurulamadı.");
-    } finally {
-      setAccountLoading(false);
-    }
-  }, []);
-  const connectPrivateAccount = useCallback(async () => {
-    if (!accountTokenInput) return;
-    setAccountLoading(true);
-    setAccountError("");
-    try {
-      const response = await fetch("/api/account/session", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json", "Accept": "application/json" },
-        body: JSON.stringify({ accessToken: accountTokenInput })
-      });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.message || "Hesap oturumu açılamadı.");
-      setAccountTokenInput("");
-      await loadPrivateAccount();
-    } catch (err) {
-      setAccountError(err.message || "Hesap oturumu açılamadı.");
-      setAccountLoading(false);
-    }
-  }, [accountTokenInput, loadPrivateAccount]);
-  const disconnectPrivateAccount = useCallback(async () => {
-    try {
-      await fetch("/api/account/session", { method: "DELETE", credentials: "same-origin" });
-    } finally {
-      setAccountData(null);
-      setAccountError("");
-    }
-  }, []);
-  useEffect(() => { if (health?.binanceReadOnlyAccountConfigured) loadPrivateAccount(); }, [health, loadPrivateAccount]);
   const loadIntelligence = useCallback(async () => {
     setIntelligenceLoading(true);
     try {
@@ -261,12 +185,6 @@ function App() {
       setIntelligenceLoading(false);
     }
   }, []);
-  useEffect(() => {
-    try { localStorage.setItem("ai-trading-paper-futures-v1", JSON.stringify(paperState)); setPaperStorageError(""); }
-    catch { setPaperStorageError("Tarayıcı depolaması kullanılamıyor. Güvenlik için yeni paper işlemleri devre dışı bırakılmalıdır."); }
-    if (!paperRemoteReady.current) return;
-    paperRemoteWriter.current.enqueue(paperState);
-  }, [paperState]);
   useEffect(() => {
     loadMarket(); loadHealth(); loadIntelligence();
     const marketTimer = window.setInterval(() => { loadMarket(); loadHealth(); }, 30000);
@@ -341,54 +259,6 @@ function App() {
   const selected = snapshot?.symbols?.find((item) => item.symbol === selectedSymbol);
   const radarResults = useMemo(() => (snapshot?.symbols || []).map((market) => evaluateMarket(market)), [snapshot]);
   const selectedSignal = radarResults.find((item) => item.symbol === selectedSymbol);
-  const paperPrices = Object.fromEntries((snapshot?.symbols || []).map((market) => [market.symbol, market.markPrice ?? market.price]));
-  const paperMetrics = getFuturesPaperMetrics(paperState, paperPrices);
-  const latestFundingEvent = paperState.events?.find((event) => event.type === "FUNDING") || null;
-  const connectPaperStorage = async () => {
-    const accessToken = window.prompt("Sunucu PAPER_STORE_ACCESS_TOKEN değerini gir. Bu değer yalnızca bu istekte kullanılır ve tarayıcıya kaydedilmez:");
-    if (!accessToken) return;
-    setPaperRemoteStatus("CONNECTING");
-    paperRemoteReady.current = false;
-    paperRemoteWriter.current.disable();
-    try {
-      const login = await fetch("/api/paper/session", {
-        method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
-        body: JSON.stringify({ accessToken })
-      });
-      if (!login.ok) throw new Error(login.status === 503 ? "Sunucu kalıcı depolama için yapılandırılmamış." : "Sunucu oturumu açılamadı.");
-      const loaded = await fetch("/api/paper/state", { credentials: "same-origin", cache: "no-store" });
-      if (!loaded.ok) throw new Error("Sunucudaki Paper Trading kaydı okunamadı.");
-      const payload = await loaded.json();
-      if (payload.state) {
-        if (payload.state.mode !== "PAPER_ONLY" || payload.state.marketType !== "FUTURES" || !Array.isArray(payload.state.positions) || !Array.isArray(payload.state.trades) || !Array.isArray(payload.state.events)) {
-          throw new Error("Sunucudaki kayıt geçerli PAPER_ONLY formatında değil.");
-        }
-        setPaperState(payload.state);
-      } else {
-        const local = paperState;
-        const saved = await fetch("/api/paper/state", {
-          method: "PUT", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
-          body: JSON.stringify({ state: local })
-        });
-        if (!saved.ok) throw new Error("Mevcut yerel Paper Trading kaydı sunucuya aktarılamadı.");
-      }
-      paperRemoteReady.current = true;
-      paperRemoteWriter.current.enable();
-      setPaperRemoteStatus("CONNECTED");
-    } catch (err) {
-      paperRemoteReady.current = false;
-      setPaperRemoteStatus("ERROR");
-      setPaperStorageError(err.message || "Kalıcı Paper Trading bağlantısı kurulamadı.");
-    }
-  };
-  const disconnectPaperStorage = async () => {
-    try { await fetch("/api/paper/session", { method: "DELETE", credentials: "same-origin" }); } catch {}
-    paperRemoteReady.current = false;
-    paperRemoteWriter.current.disable();
-    setPaperRemoteStatus("LOCAL_ONLY");
-  };
-  const togglePaper = () => setPaperState((previous) => ({ ...previous, enabled: !previous.enabled }));
-  const resetPaper = () => { if (window.confirm("Sanal Futures bakiye, açık pozisyonlar ve işlem geçmişi sıfırlansın mı?")) setPaperState(createFuturesPaperState()); };
   const executeHistoricalBacktest = async () => {
     setBacktestLoading(true);
     setBacktestError("");
@@ -436,27 +306,6 @@ function App() {
     <FuturesPaperPanel />
     <section className="hero"><div><div className="eyebrow">MARKET OVERVIEW / USDT-M FUTURES</div><h1>Piyasa Komuta Merkezi</h1><p>Binance USDT-M Futures fiyatlarını, funding oranlarını ve mark-price verilerini izle; stratejileri yalnızca sanal bakiyeyle test et.</p></div><div className="hero-actions"><div className="updated">Son veri alımı <strong>{updatedAt}</strong></div><button className="secondary-button" onClick={() => loadMarket(true)} disabled={refreshing}>{refreshing ? "Yenileniyor…" : "↻ Veriyi yenile"}</button></div></section>
     <section className="safety-strip"><div className="safety-icon">✓</div><div><strong>Güvenli test modu</strong><span>Üst bölümde Binance USDⓈ-M Futures için ayrı sanal LONG/SHORT motoru bulunur. Aşağıdaki Spot analiz alanı eski modüldür. Hiçbir bölüm gerçek emir, para transferi veya çekim yapmaz.</span></div></section>
-    <section className="panel account-panel">
-      <div className="section-heading"><div><div className="eyebrow">LEGACY FUTURES / PRIVATE READ-ONLY</div><h2>Hesap görünümü (salt okunur)</h2></div><span className="status-pill paper-pill">EMİR GÖNDERME KAPALI</span></div>
-      {!health?.binanceReadOnlyAccountConfigured ? <div className="notice">Binance hesap bağlantısı sunucu ortamında henüz yapılandırılmadı. API Key, Secret ve uygulama erişim anahtarı sunucunun gizli değişkenlerine eklenmeli.</div> : null}
-      {!accountData ? <div className="account-login">
-        <p>Bu oturum anahtarı yalnızca bu panelin 15 dakikalık güvenli oturumunu açar. Binance API Secret'ını buraya yazma.</p>
-        <div className="ai-controls"><input aria-label="Uygulama hesap erişim anahtarı" type="password" autoComplete="off" placeholder="Uygulama erişim anahtarı" value={accountTokenInput} onChange={(event) => setAccountTokenInput(event.target.value)} /><button className="primary-button" onClick={connectPrivateAccount} disabled={!accountTokenInput || accountLoading || !health?.binanceReadOnlyAccountConfigured}>{accountLoading ? "Bağlanıyor…" : "Hesabı görüntüle"}</button></div>
-      </div> : <div>
-        <div className="paper-metrics">
-          <Metric label="USDT CÜZDAN BAKİYESİ" value={currency(accountData.account.walletBalance, 2) + " USDT"} />
-          <Metric label="KULLANILABİLİR BAKİYE" value={currency(accountData.account.availableBalance, 2) + " USDT"} />
-          <Metric label="CROSS WALLET" value={currency(accountData.account.crossWalletBalance, 2) + " USDT"} />
-          <Metric label="GERÇEKLEŞMEMİŞ PNL" value={currency(accountData.account.unrealizedProfit, 2) + " USDT"} />
-        </div>
-        <div className="paper-subheading"><strong>Açık Futures pozisyonları</strong><span>{accountData.account.positions.length} pozisyon</span></div>
-        {accountData.account.positions.length ? <div className="paper-table-wrap"><table className="paper-table"><thead><tr><th>Sembol</th><th>Yön</th><th>Miktar</th><th>Giriş</th><th>Mark</th><th>Likidasyon</th><th>Kaldıraç</th><th>UPNL</th></tr></thead><tbody>{accountData.account.positions.map((position) => <tr key={position.symbol}><td>{position.symbol}</td><td>{position.side}</td><td>{currency(position.quantity, 5)}</td><td>{currency(position.entryPrice, 4)}</td><td>{currency(position.markPrice, 4)}</td><td>{currency(position.liquidationPrice, 4)}</td><td>{position.leverage}x</td><td>{currency(position.unrealizedPnl, 3)}</td></tr>)}</tbody></table></div> : <div className="empty-state">Açık Futures pozisyonu bulunmuyor.</div>}
-        <div className="account-actions"><span>Son güncelleme: {new Date(accountData.fetchedAt).toLocaleString("tr-TR")}</span><button className="secondary-button" onClick={loadPrivateAccount} disabled={accountLoading}>Yenile</button><button className="secondary-button" onClick={disconnectPrivateAccount}>Oturumu kapat</button></div>
-      </div>}
-      {accountError && <div className="alert error-alert">{accountError}</div>}
-      <div className="paper-safety-note">Bu bölüm yalnızca gerçek hesap verisini okur. API anahtarında yalnızca Enable Reading izni açık olmalı; Futures Trading, transfer ve çekim izinleri kapalı kalmalı. Bu panel gerçek emir gönderemez.</div>
-    </section>
-    {error && <div className="alert error-alert"><strong>Veri bağlantısı kurulamadı:</strong> {error}</div>}
     <section className="section-block"><div className="section-heading"><div><div className="eyebrow">WATCHLIST</div><h2>Takip edilen piyasalar</h2></div><span className="muted">{snapshot?.source || "Binance public API"}</span></div><div className="market-grid">{SYMBOLS.map((symbol) => {
       const item = snapshot?.symbols?.find((entry) => entry.symbol === symbol); const active = selectedSymbol === symbol;
       return <button key={symbol} className={"market-card" + (active ? " active" : "")} onClick={() => { setSelectedSymbol(symbol); setAnalysis(null); setAiError(""); }}>
@@ -557,35 +406,6 @@ function App() {
         <div className="paper-safety-note">Bu sonuçlar yalnızca geçmiş Futures verisi üzerinde sanal simülasyondur. Likidasyon hesabı yapılandırılabilir bakım marjı varsayımına dayanır; Binance'ın pozisyon kademelerine göre gerçek likidasyon fiyatını garanti etmez. Spread, kayma ve komisyon varsayımları sonucu etkiler.</div>
       </>}
       {!backtestResult && !backtestLoading && !backtestError && <div className="empty-state paper-empty">Henüz Futures geçmiş verisi üzerinde walk-forward testi çalıştırılmadı.</div>}
-    </section>
-    <section className="panel paper-panel">
-      <div className="section-heading"><div><div className="eyebrow">SIMULATED EXECUTION ENGINE</div><h2>Paper trading masası</h2></div><span className="decision-chip signal-wait">GERÇEK PARA YOK</span></div>
-      <div className="paper-subheading"><strong>Kalıcı sunucu kaydı</strong><span>{paperRemoteStatus === "CONNECTED" ? "BAĞLI" : paperRemoteStatus === "CONNECTING" ? "BAĞLANIYOR" : paperRemoteStatus === "ERROR" ? "BAĞLANTI HATASI" : "YALNIZCA TARAYICI"}</span></div>
-      <div className="paper-actions"><button className="secondary-button" onClick={paperRemoteStatus === "CONNECTED" ? disconnectPaperStorage : connectPaperStorage} disabled={paperRemoteStatus === "CONNECTING"}>{paperRemoteStatus === "CONNECTED" ? "Sunucu bağlantısını kes" : "Sunucu kaydına bağlan"}</button></div>
-      <div className="paper-safety-note">Sunucu bağlantısı isteğe bağlıdır. Bağlanırken sunucuda kayıt varsa o yüklenir; kayıt yoksa mevcut yerel kayıt ilk kez aktarılır. Erişim anahtarı tarayıcı depolamasına yazılmaz.</div>
-      <div className="paper-toolbar"><div><strong>{paperState.enabled ? "OTOMATİK PAPER AÇIK" : "OTOMATİK PAPER KAPALI"}</strong><small>Sanal 100 USDT bakiye · izole marjin · LONG/SHORT · varsayılan 5x kaldıraç</small></div><div className="paper-actions"><button className={paperState.enabled ? "secondary-button danger-button" : "primary-button"} onClick={togglePaper} disabled={!storageReady || Boolean(paperStorageError)}>{paperState.enabled ? "Otomatiği durdur" : "Paper otomatiği başlat"}</button><button className="secondary-button" onClick={resetPaper}>Sıfırla</button></div></div>
-      {!storageReady && <div className="alert error-alert">Bu tarayıcıda kalıcı yerel depolama kullanılamıyor. Paper otomatik giriş güvenlik için kapalı.</div>}
-      {paperStorageError && <div className="alert error-alert">{paperStorageError}</div>}
-      <div className="paper-metrics">
-        <Metric label="SANAL BAKİYE" value={currency(paperMetrics.balance, 2) + " USDT"} />
-        <Metric label="TOPLAM ÖZKAYNAK" value={currency(paperMetrics.equity, 2) + " USDT"} />
-        <Metric label="GERÇEKLEŞEN PNL" value={(paperMetrics.realizedPnl >= 0 ? "+" : "") + currency(paperMetrics.realizedPnl, 2) + " USDT"} />
-        <Metric label="AÇIK PNL" value={(paperMetrics.unrealizedPnl >= 0 ? "+" : "") + currency(paperMetrics.unrealizedPnl, 2) + " USDT"} />
-        <Metric label="GETİRİ" value={currency(paperMetrics.returnPct, 2) + "%"} />
-        <Metric label="DRAWDOWN" value={currency(paperMetrics.drawdownPct, 2) + "%"} />
-        <Metric label="KAPANAN İŞLEM" value={String(paperMetrics.closedTrades)} />
-        <Metric label="KAZANMA ORANI" value={currency(paperMetrics.winRatePct, 1) + "%"} />
-      </div>
-      <div className="paper-subheading"><strong>Açık sanal pozisyonlar</strong><span>{paperState.positions.length} / {Math.min(2, paperState.settings.maxOpenPositions)}</span></div>
-      {paperState.positions.length ? <div className="paper-position-list">{paperState.positions.map((position) => {
-        const mark = paperPrices[position.symbol] || position.lastMarkPrice;
-        const move = (mark - position.entry) * (position.side === "LONG" ? 1 : -1) * position.remainingQty;
-        return <div className="paper-position" key={position.id}><div><strong>{position.symbol} · {position.side}</strong><small>{position.target1Done ? "TP1 alındı · stop girişte" : "İlk hedef bekleniyor"}</small></div><div><small>Giriş / Son</small><b>{currency(position.entry, 2)} / {currency(mark, 2)}</b></div><div><small>Miktar / Marjin</small><b>{currency(position.remainingQty, 5)} / {currency(position.margin, 2)} USDT</b></div><div><small>Likidasyon / Kaldıraç</small><b>{currency(position.liquidationPrice, 2)} · {paperState.settings.leverage}x</b></div><div><small>Açık PnL</small><b className={move >= 0 ? "positive" : "negative"}>{move >= 0 ? "+" : ""}{currency(move, 3)} USDT</b></div><button className="secondary-button close-position" onClick={() => setPaperState((previous) => closeFuturesPaperPosition(previous, position.symbol, snapshot?.symbols?.find((market) => market.symbol === position.symbol), Date.now()))}>Pozisyonu kapat</button></div>;
-      })}</div> : <div className="empty-state paper-empty">Açık sanal pozisyon yok. Otomatik paper motorunu açarsan teyitli sinyallerde sanal işlemler başlar.</div>}
-      {latestFundingEvent && <div className="paper-safety-note"><strong>Son funding kaydı:</strong> {latestFundingEvent.symbol} · {currency(latestFundingEvent.fundingRate, 5)} · {currency(latestFundingEvent.payment, 4)} USDT.</div>}
-      <div className="paper-subheading"><strong>İşlem günlüğü</strong><span>Son 10 kayıt</span></div>
-      {paperState.trades.length ? <div className="paper-table-wrap"><table className="paper-table"><thead><tr><th>Varlık</th><th>Yön</th><th>Giriş</th><th>Çıkış</th><th>Net PnL</th><th>Durum</th></tr></thead><tbody>{paperState.trades.slice(0,10).map((trade) => <tr key={trade.id}><td>{trade.symbol}</td><td>{trade.side}</td><td>{currency(trade.entryPrice,2)}</td><td>{trade.exitPrice ? currency(trade.exitPrice,2) : "—"}</td><td className={trade.netPnl >= 0 ? "positive" : "negative"}>{trade.netPnl >= 0 ? "+" : ""}{currency(trade.netPnl,3)}</td><td>{trade.status === "OPEN" ? "Açık" : trade.exitReason || "Kapalı"}</td></tr>)}</tbody></table></div> : <div className="empty-state paper-empty">Henüz paper işlem kaydı yok.</div>}
-      <div className="paper-safety-note">Futures Paper varsayılanları: işlem başına %0,5 özkaynak riski · günlük %1,5 kayıp kilidi · ayarlanabilir 1–125x sanal kaldıraç (varsayılan 5x) · izole marjin · LONG/SHORT · funding ve mark-price likidasyon simülasyonu. Motor tarayıcı açıkken 30 saniyede bir veriyi yeniler; gerçek emir göndermez ve 7/24 sunucu botu değildir.</div>
     </section>
     <section className="detail-layout">
       <div className="panel main-panel"><div className="section-heading compact"><div><div className="eyebrow">ASSET DETAIL / 5M</div><h2>{selectedSymbol.replace("USDT", "")}<span className="heading-muted"> / USDT</span></h2></div><span className="live-tag"><i className="pulse-dot" /> CLOSED CANDLES</span></div>
