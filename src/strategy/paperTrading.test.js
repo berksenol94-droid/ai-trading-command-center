@@ -296,7 +296,7 @@ test("open spot inventory does not appear as realized loss", () => {
 
 test("spot paper LONG entry uses the current best ask when an order-book snapshot exists", () => {
   const now = Date.now();
-  const state = createPaperState({ startingBalance: 100 });
+  const state = createPaperState({ startingBalance: 100, minNetRewardRisk: 1 });
   state.enabled = true;
   const marketWithBook = { ...market("BTCUSDT", 100, now), binanceBook: { bestBid: 100, bestAsk: 100.1 } };
   const opened = processPaperSnapshot(state, [marketWithBook], [signal("BTCUSDT", "LONG", 100)], now);
