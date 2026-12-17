@@ -87,8 +87,12 @@ export function runFuturesBacktest({
   const symbols = Object.keys(candlesBySymbol || {});
   if (!symbols.length) throw new Error("No Futures historical candles supplied.");
   const bars = Object.fromEntries(symbols.map(s => [s, normalizeBars(candlesBySymbol[s])]));
-  if (contractInfoBySymbol && symbols.some(symbol => !contractInfoBySymbol[symbol])) {
-    throw new Error("Exchange contract filters are missing for one or more backtest symbols.");
+  if (contractInfoBySymbol && symbols.some(symbol => {
+    const item = contractInfoBySymbol[symbol];
+    return !item || ![item.tickSize, item.stepSize, item.minQty, item.maxQty, item.minNotional]
+      .every(value => finite(value) && value > 0) || item.maxQty < item.minQty;
+  })) {
+    throw new Error("Exchange contract filters are missing or invalid for one or more backtest symbols.");
   }
   const markBars = markPriceCandlesBySymbol
     ? Object.fromEntries(symbols.map(s => [s, normalizeBars(markPriceCandlesBySymbol[s] || [])]))
