@@ -110,6 +110,7 @@ async function fetchKlines({ fetchImpl, baseUrl, symbol, interval, startTime, en
     for (const row of rows) {
       const candle = normalizeKline(row);
       if (!candle || candle.openTime < startTime || candle.openTime > endTime ||
+          candle.openTime % intervalMs !== 0 || candle.closeTime !== candle.openTime + intervalMs - 1 ||
           candle.closeTime > endTime) continue;
       byOpen.set(candle.openTime, candle);
       lastOpen = Math.max(lastOpen, candle.openTime);
@@ -183,6 +184,9 @@ export async function fetchFuturesHistoricalData({
     throw new Error("A valid inclusive historical time range is required.");
   }
   if (typeof fetchImpl !== "function") throw new Error("A fetch implementation is required.");
+  if (!finite(minCoveragePct) || minCoveragePct < 95 || minCoveragePct > 100) {
+    throw new Error("Minimum historical coverage must be between 95 and 100 percent.");
+  }
   if (!Number.isInteger(candleLimit) || candleLimit < 1 || candleLimit > 1500 ||
       !Number.isInteger(fundingLimit) || fundingLimit < 1 || fundingLimit > 1000) {
     throw new Error("Binance page limits are outside the public endpoint limits.");
