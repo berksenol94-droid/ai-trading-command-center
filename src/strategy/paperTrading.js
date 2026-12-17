@@ -2,7 +2,8 @@ export const PAPER_DEFAULTS = Object.freeze({
   startingBalance: 100,
   riskPerTrade: 0.005,
   dailyLossLimit: 0.015,
-  maxLeverage: 3,
+  maxLeverage: 1,
+  allowShort: false,
   feeRate: 0.0004,
   slippageRate: 0.0002,
   maxDataAgeMs: 10 * 60 * 1000,
@@ -39,9 +40,9 @@ export function getPaperMetrics(state, prices = {}) {
   const unrealized = state.positions.reduce((sum, position) => {
     const price = Number(prices[position.symbol] ?? position.lastPrice ?? position.entry);
     const direction = position.side === "LONG" ? 1 : -1;
-    const gross = (price - position.entry) * direction * position.remainingQty;
+    const marketValue = position.side === "LONG" ? price * position.remainingQty : (price - position.entry) * direction * position.remainingQty;
     const exitFee = Math.abs(price * position.remainingQty) * state.settings.feeRate;
-    return sum + gross - exitFee;
+    return sum + marketValue - exitFee;
   }, 0);
   const equity = state.balance + unrealized;
   const peak = Math.max(state.peakEquity || state.initialBalance, equity);
@@ -82,7 +83,7 @@ function exitPosition(state, position, price, reason, candleTime) {
   const gross = (adversePrice - position.entry) * (position.side === "LONG" ? 1 : -1) * qty;
   const fee = Math.abs(adversePrice * qty) * state.settings.feeRate;
   const net = gross - fee;
-  state.balance += net;
+  state.balance += position.side === "LONG" ? adversePrice * qty - fee : net;
   position.netPnl += net;
   position.remainingQty = 0;
   position.lastPrice = price;
@@ -141,7 +142,7 @@ function exitPartial(state, position, qty, price, reason) {
   const gross = (fill - position.entry) * (position.side === "LONG" ? 1 : -1) * qty;
   const fee = Math.abs(fill * qty) * state.settings.feeRate;
   const net = gross - fee;
-  state.balance += net;
+  state.balance += position.side === "LONG" ? fill * qty - fee : net;
   position.netPnl += net;
   position.remainingQty = round(position.remainingQty - qty, 10);
   position.target1Done = true;
@@ -157,6 +158,7 @@ function openPosition(state, market, signal, now) {
   const plan = signal.tradePlan;
   const entryPrice = getPrice(market);
   const side = signal.decision;
+  if (side !== "LONG" || state.settings.allowShort !== true) return;
   const stopDistance = Math.abs(entryPrice - plan.stop);
   const isLong = side === "LONG";
   const validLevels = isLong
@@ -188,9 +190,10 @@ function openPosition(state, market, signal, now) {
 
   const usedNotional = state.positions.reduce((sum, position) =>
     sum + position.remainingQty * Number(position.lastPrice || position.entry), 0);
-  const availableNotional = Math.max(0, metrics.equity * state.settings.maxLeverage - usedNotional);
-  const maxQty = availableNotional / entryFill;
-  const qty = Math.min(riskQty, maxQty);
+  const availableNotional = Math.max(0, Math.min(metrics.equity * state.settings.maxLeverage - usedNotional, state.balance));
+  const maxQtyByExposure = availableNotional / entryFill;
+  const maxQtyByCash = state.balance / (entryFill * (1 + state.settings.feeRate));
+  const qty = Math.min(riskQty, maxQtyByExposure, maxQtyByCash);
   if (!Number.isFinite(qty) || qty <= 0) return;
 
   const notional = entryFill * qty;
@@ -209,7 +212,7 @@ function openPosition(state, market, signal, now) {
     signalScore: Number.isFinite(signal.score) ? signal.score : null,
     signalReasons: Array.isArray(signal.reasons) ? signal.reasons.slice(0, 8) : []
   };
-  state.balance -= entryFee;
+  state.balance -= notional + entryFee;
   state.positions.push({
     id, tradeId: id, symbol: market.symbol, side,
     entry: entryFill, initialQty: qty, remainingQty: qty,
@@ -225,6 +228,8 @@ function openPosition(state, market, signal, now) {
 export function processPaperSnapshot(previousState, markets, signals, now = Date.now()) {
   const state = structuredClone(previousState);
   state.settings.maxOpenPositions = Math.min(2, Math.max(1, Number(state.settings.maxOpenPositions) || 2));
+  state.settings.maxLeverage = 1;
+  state.settings.allowShort = false;
   const today = dayKey(now);
   if (state.day !== today) {
     state.day = today;
@@ -251,7 +256,7 @@ export function processPaperSnapshot(previousState, markets, signals, now = Date
     if (!dailyLocked && state.positions.length < state.settings.maxOpenPositions) {
       // Rank fresh candidates before allocating the two available slots.
       const candidates = signals
-        .filter((signal) => ["LONG", "SHORT"].includes(signal.decision) && signal.tradePlan)
+        .filter((signal) => signal.decision === "LONG" && signal.tradePlan)
         .filter((signal) => !state.positions.some((position) => position.symbol === signal.symbol))
         .map((signal) => {
           const market = marketBySymbol[signal.symbol];
