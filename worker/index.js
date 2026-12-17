@@ -1,6 +1,6 @@
 import { loadMarketIntelligence } from "./marketIntelligence.js";
 
-const allowedSymbols = new Set(["BTCUSDT", "ETHUSDT", "SOLUSDT"]);
+const allowedSymbols = new Set(["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"]);
 const aiRequestTimes = new Map();
 const intelligenceRequestTimes = new Map();
 
