@@ -251,7 +251,12 @@ export function runBacktest({
     derivativesFiltered: 0,
     derivativesDataIncomplete: 0,
     dataIncompleteWaits: 0,
-    otherWaits: 0
+    otherWaits: 0,
+    scoreBelowThreshold: 0,
+    trendNotAligned: 0,
+    scoreAndTrendRejected: 0,
+    longTrendAligned: 0,
+    longScoreQualified: 0
   };
   let lastMarks = {};
 
@@ -473,6 +478,14 @@ export function runBacktest({
        signal.marketRegime = classifyMarketRegime(market);
       signalDiagnostics.evaluatedCandles += 1;
       const technicalDecision = signal?.technicalDecision ?? signal?.decision;
+      if (signal?.diagnostics) {
+        const d = signal.diagnostics;
+        if (d.scoreThresholdMet) signalDiagnostics.longScoreQualified += 1;
+        else signalDiagnostics.scoreBelowThreshold += 1;
+        if (d.longTrendAligned) signalDiagnostics.longTrendAligned += 1;
+        if (!d.longTrendAligned) signalDiagnostics.trendNotAligned += 1;
+        if (!d.scoreThresholdMet && !d.longTrendAligned) signalDiagnostics.scoreAndTrendRejected += 1;
+      }
       if (technicalDecision === "LONG") {
         signalDiagnostics.technicalCandidates += 1;
         signalDiagnostics.technicalLongCandidates += 1;

@@ -94,6 +94,7 @@ export function evaluateMarket(market, options = {}) {
         ? "1h/4h düşüş yapısı bozulursa veya 5m stop seviyesi görülürse senaryo geçersizdir."
         : "Yeni kapanmış mumlar ve çoklu zaman dilimi teyidi bekleniyor.",
     tradePlan,
+    diagnostics: { threshold, scoreThresholdMet: score >= threshold, longTrendAligned: longAligned, shortTrendAligned: shortAligned },
     status: "EXPERIMENTAL_PAPER_SIGNAL",
     strategyVersion: "0.1.0"
   };
