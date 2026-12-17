@@ -50,3 +50,58 @@ test("paper event writes are idempotent and bounded", async () => {
   assert.equal(count, 2);
   assert.equal(inserts.length, 2);
 });
+
+
+test("paper snapshot saves state and events in one transaction", async () => {
+  const calls = [];
+  const client = {
+    async query(sql) {
+      calls.push(sql);
+      if (sql.startsWith("INSERT INTO paper_state")) return { rows: [{ state: { mode: "PAPER_ONLY" }, updated_at: "now" }] };
+      return { rows: [], rowCount: 1 };
+    },
+    release() { calls.push("RELEASE"); }
+  };
+  const pool = {
+    async query(sql) { calls.push("SCHEMA"); return { rows: [] }; },
+    async connect() { return client; }
+  };
+  const store = createPaperStore(pool);
+  const saved = await store.saveSnapshot({
+    mode: "PAPER_ONLY", positions: [], trades: [],
+    events: [{ id: "evt-atomic", type: "OPEN", symbol: "BTCUSDT" }]
+  });
+  assert.equal(saved.state.mode, "PAPER_ONLY");
+  assert.equal(calls[1], "BEGIN");
+  assert.ok(calls.some((sql) => typeof sql === "string" && sql.startsWith("INSERT INTO paper_state")));
+  assert.ok(calls.some((sql) => typeof sql === "string" && sql.startsWith("INSERT INTO paper_events")));
+  assert.ok(calls.includes("COMMIT"));
+  assert.ok(calls.includes("RELEASE"));
+  assert.ok(!calls.includes("ROLLBACK"));
+});
+
+test("paper snapshot rolls back state when event persistence fails", async () => {
+  const calls = [];
+  const client = {
+    async query(sql) {
+      calls.push(sql);
+      if (sql.startsWith("INSERT INTO paper_state")) return { rows: [{ state: { mode: "PAPER_ONLY" }, updated_at: "now" }] };
+      if (sql.startsWith("INSERT INTO paper_events")) throw new Error("event write failed");
+      return { rows: [], rowCount: 1 };
+    },
+    release() { calls.push("RELEASE"); }
+  };
+  const pool = {
+    async query() { calls.push("SCHEMA"); return { rows: [] }; },
+    async connect() { return client; }
+  };
+  const store = createPaperStore(pool);
+  await assert.rejects(() => store.saveSnapshot({
+    mode: "PAPER_ONLY", positions: [], trades: [],
+    events: [{ id: "evt-fail", type: "OPEN" }]
+  }), /event write failed/);
+  assert.ok(calls.includes("BEGIN"));
+  assert.ok(calls.includes("ROLLBACK"));
+  assert.ok(!calls.includes("COMMIT"));
+  assert.ok(calls.includes("RELEASE"));
+});
