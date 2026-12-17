@@ -130,6 +130,7 @@ export function runFuturesBacktest({
   let totalFees = 0;
   let fundingNetPaid = 0;
   let positions = [];
+  let lastMarks = {};
   const trades = [];
   const lastSignalTime = Object.fromEntries(symbols.map(s => [s, 0]));
   const equityCurve = [];
@@ -205,7 +206,7 @@ export function runFuturesBacktest({
     const date = day(time);
     if (date !== currentDay) {
       currentDay = date;
-      dayStartEquity = equity({});
+      dayStartEquity = equity(lastMarks);
       dailyLocked = false;
     }
     const currentBars = Object.fromEntries(symbols.map(s => [s, byTime[s].get(time)]));
@@ -272,12 +273,14 @@ export function runFuturesBacktest({
     if (dayStartEquity - currentEquity >= dayStartEquity * settings.dailyLossLimit) dailyLocked = true;
 
     equityCurve.push({ time, equity: round(equity(marks), 4) });
+    lastMarks = marks;
   }
 
   const lastTime = timeline[timeline.length - 1];
   const lastMarks = Object.fromEntries(symbols.map(s => [s, byTime[s].get(lastTime)?.close]).filter(([,v]) => finite(v)));
   for (const p of [...positions]) close(p, lastMarks[p.symbol] || p.entryPrice, "END_OF_TEST", lastTime);
   const endBalance = free;
+  if (equityCurve.length) equityCurve[equityCurve.length - 1].equity = round(endBalance, 4);
   const metrics = summarize(trades, settings.startingBalance, endBalance, maxDrawdownPct, totalFees, fundingNetPaid);
   return {
     mode: "BINANCE_USDM_FUTURES_HISTORICAL_PAPER",
