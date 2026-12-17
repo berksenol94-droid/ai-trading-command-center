@@ -280,6 +280,7 @@ export function runBacktest({
   function tryOpen(symbol, bar, signal, now) {
     const plan = signal?.tradePlan;
     if (!plan || !["LONG", "SHORT"].includes(signal.decision)) return;
+    if (signal.decision === "SHORT" && settings.allowShort === false) return;
     if (positions.some((position) => position.symbol === symbol) || positions.length >= settings.maxOpenPositions) return;
     const equity = currentEquity(balance, positions, lastMarks, settings.feeRate);
     const riskBudget = equity * settings.riskPerTrade;
@@ -504,6 +505,7 @@ export function runBacktest({
       riskPerTrade: settings.riskPerTrade,
       dailyLossLimit: settings.dailyLossLimit,
       maxLeverage: settings.maxLeverage,
+      allowShort: settings.allowShort,
       positionSizingMode: settings.positionSizingMode || "RISK_BUDGET",
       targetLeverage: settings.targetLeverage || null,
       feeRate: settings.feeRate,
