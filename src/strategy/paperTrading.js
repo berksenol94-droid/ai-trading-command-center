@@ -76,7 +76,13 @@ function recordEvent(state, type, message, details = {}) {
 function cryptoId() {
   return globalThis.crypto?.randomUUID?.() || "paper-" + Date.now() + "-" + Math.random().toString(36).slice(2, 9);
 }
-function getPrice(market) { return Number(market?.binanceBook?.bestAsk ?? market?.price); }
+function getPrice(market, now = Date.now(), maxAgeMs = PAPER_DEFAULTS.maxDataAgeMs) {
+  const book = market?.binanceBook;
+  if (!book || !Number.isFinite(book.bestBid) || !Number.isFinite(book.bestAsk)
+    || !(book.bestBid > 0) || !(book.bestAsk > book.bestBid)
+    || !Number.isFinite(book.observedAt) || now - book.observedAt < 0 || now - book.observedAt > maxAgeMs) return null;
+  return Number(book.bestAsk);
+}
 function getLastCandle(market) {
   const candles = market?.candles || [];
   return candles.length ? candles[candles.length - 1] : null;
@@ -163,7 +169,7 @@ function exitPartial(state, position, qty, price, reason) {
 
 function openPosition(state, market, signal, now) {
   const plan = signal.tradePlan;
-  const entryPrice = getPrice(market);
+  const entryPrice = getPrice(market, now, state.settings.maxDataAgeMs);
   const side = signal.decision;
   if (side !== "LONG") return;
   const stopDistance = Math.abs(entryPrice - plan.stop);
