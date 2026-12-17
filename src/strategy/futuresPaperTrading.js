@@ -159,11 +159,25 @@ function updatePosition(state, position, market, now) {
   const marks = (market?.markCandles || [])
     .filter((item) => finite(item?.closeTime) && item.closeTime > position.lastMarkCandleTime)
     .sort((a, b) => a.closeTime - b.closeTime);
+  let expectedOpenTime = position.lastMarkCandleTime + 1;
   for (const mark of marks) {
     if (!state.positions.some((item) => item.id === position.id)) return;
     const contract = contracts.get(mark.closeTime);
-    if (!contract || ![mark.open, mark.high, mark.low, mark.close,
-      contract.open, contract.high, contract.low, contract.close].every(finite)) continue;
+    if (mark.openTime !== expectedOpenTime ||
+        mark.closeTime !== mark.openTime + 299999 || !contract ||
+        ![mark.open, mark.high, mark.low, mark.close,
+          contract.open, contract.high, contract.low, contract.close].every(finite)) {
+      state.enabled = false;
+      record(state, "DATA_GAP_PAUSE",
+        position.symbol + " Futures position paused: contract/mark candle history is incomplete.", {
+          symbol: position.symbol,
+          expectedOpenTime,
+          receivedOpenTime: mark.openTime ?? null,
+          receivedCloseTime: mark.closeTime ?? null
+        });
+      return;
+    }
+    expectedOpenTime = mark.closeTime + 1;
     position.lastMarkCandleTime = mark.closeTime;
     position.lastMarkPrice = mark.close;
     const long = position.side === "LONG";
