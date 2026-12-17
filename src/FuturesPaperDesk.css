@@ -35,3 +35,8 @@
 .futures-primary-view > .detail-layout,
 .futures-primary-view > .ai-panel,
 .futures-primary-view > .footer { display: none !important; }
+
+.futures-signals { display:grid; gap:7px; margin:10px 0 18px; }
+.futures-signal-row { display:grid; grid-template-columns:1.2fr .65fr .65fr 1.5fr; align-items:center; gap:10px; padding:10px 12px; border:1px solid var(--border,rgba(255,255,255,.09)); border-radius:9px; background:var(--surface,rgba(255,255,255,.025)); font-size:12px; }
+.futures-signal-row strong { color:var(--text-primary,#f4f7fb); }
+@media(max-width:640px) { .futures-signal-row { grid-template-columns:1fr 1fr; } }
