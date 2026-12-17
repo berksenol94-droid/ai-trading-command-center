@@ -174,3 +174,31 @@ test("fails closed when active Futures market filters are missing", () => {
   const next = processFuturesPaperSnapshot(state, [withoutFilters], [longSignal()], NOW);
   assert.equal(next.positions.length, 0);
 });
+
+test("records partial take-profit fills separately and preserves the remaining isolated position", () => {
+  const state = createFuturesPaperState({ startingBalance: 100, leverage: 5, maxLeverage: 5 });
+  state.enabled = true;
+  const opened = processFuturesPaperSnapshot(state, [market()], [longSignal()], NOW);
+  assert.equal(opened.positions.length, 1);
+  const nextTime = NOW + STEP;
+  const nextMarket = market({ time: nextTime, markPrice: 102.5, markLow: 101.5, contractLow: 101.5 });
+  nextMarket.candles = [{
+    symbol: "BTCUSDT", timeframe: "5m", openTime: NOW, closeTime: NOW + STEP - 1,
+    open: 100, high: 103, low: 101.5, close: 102.5, volume: 10,
+    source: "BINANCE_USDM_FUTURES"
+  }];
+  nextMarket.markCandles = [{
+    symbol: "BTCUSDT", timeframe: "5m", openTime: NOW, closeTime: NOW + STEP - 1,
+    open: 100, high: 103, low: 101.5, close: 102.5,
+    source: "BINANCE_USDM_MARK_PRICE"
+  }];
+  const partial = processFuturesPaperSnapshot(opened, [nextMarket], [{ symbol: "BTCUSDT", decision: "WAIT" }], nextTime);
+  assert.equal(partial.positions.length, 1);
+  assert.equal(partial.positions[0].target1Done, true);
+  assert.ok(partial.positions[0].remainingQty < partial.positions[0].initialQty);
+  assert.equal(partial.trades[0].status, "OPEN");
+  assert.equal(partial.trades[0].partialExits.length, 1);
+  assert.equal(partial.trades[0].partialExits[0].reason, "TAKE_PROFIT_1");
+  assert.ok(partial.trades[0].partialExits[0].fee > 0);
+  assert.ok(partial.trades[0].partialExits[0].marginReturned > 0);
+});
