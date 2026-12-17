@@ -262,7 +262,7 @@ export function createPaperStore(db) {
     },
     async saveFuturesMarketBatch({ candles = [], markCandles = [], fundingRates = [], markPrices = [] } = {}) {
       if (!Array.isArray(candles) || !Array.isArray(markCandles) || !Array.isArray(fundingRates) || !Array.isArray(markPrices) ||
-          candles.length > 100 || markCandles.length > 100 || fundingRates.length > 100 || markPrices.length > 100) {
+          candles.length > 1000 || markCandles.length > 1000 || fundingRates.length > 1000 || markPrices.length > 1000) {
         throw new Error("Invalid or oversized Futures market batch.");
       }
       const allowedSymbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"];
@@ -332,34 +332,35 @@ export function createPaperStore(db) {
       let inserted = 0;
       try {
         await client.query("BEGIN");
-        for (const values of candleRows) {
+        const insertMany = async (table, columns, rows, conflictColumns) => {
+          if (!rows.length) return;
+          const values = [];
+          const placeholders = rows.map((row) => {
+            const slots = row.map((value) => {
+              values.push(value);
+              return "$" + values.length;
+            });
+            return "(" + slots.join(",") + ")";
+          });
           const result = await client.query(
-            "INSERT INTO futures_market_candles (symbol, timeframe, open_time, close_time, open, high, low, close, volume, quote_volume, trade_count, taker_buy_base_volume, taker_buy_quote_volume, source) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT (symbol,timeframe,open_time) DO NOTHING",
+            "INSERT INTO " + table + " (" + columns + ") VALUES " + placeholders.join(",") +
+            " ON CONFLICT (" + conflictColumns + ") DO NOTHING",
             values
           );
           inserted += result.rowCount || 0;
-        }
-        for (const values of markCandleRows) {
-          const result = await client.query(
-            "INSERT INTO futures_mark_price_candles (symbol,timeframe,open_time,close_time,open,high,low,close,source) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (symbol,timeframe,open_time) DO NOTHING",
-            values
-          );
-          inserted += result.rowCount || 0;
-        }
-        for (const values of fundingRows) {
-          const result = await client.query(
-            "INSERT INTO futures_funding_rates (symbol,funding_time,funding_rate,mark_price,source) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (symbol,funding_time) DO NOTHING",
-            values
-          );
-          inserted += result.rowCount || 0;
-        }
-        for (const values of markRows) {
-          const result = await client.query(
-            "INSERT INTO futures_mark_prices (symbol,observed_at,mark_price,index_price,last_funding_rate,next_funding_time,source) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (symbol,observed_at) DO NOTHING",
-            values
-          );
-          inserted += result.rowCount || 0;
-        }
+        };
+        await insertMany("futures_market_candles",
+          "symbol,timeframe,open_time,close_time,open,high,low,close,volume,quote_volume,trade_count,taker_buy_base_volume,taker_buy_quote_volume,source",
+          candleRows, "symbol,timeframe,open_time");
+        await insertMany("futures_mark_price_candles",
+          "symbol,timeframe,open_time,close_time,open,high,low,close,source",
+          markCandleRows, "symbol,timeframe,open_time");
+        await insertMany("futures_funding_rates",
+          "symbol,funding_time,funding_rate,mark_price,source",
+          fundingRows, "symbol,funding_time");
+        await insertMany("futures_mark_prices",
+          "symbol,observed_at,mark_price,index_price,last_funding_rate,next_funding_time,source",
+          markRows, "symbol,observed_at");
         await client.query("COMMIT");
         return inserted;
       } catch (error) {
