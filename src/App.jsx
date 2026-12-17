@@ -6,6 +6,7 @@ import { createPaperState, getPaperMetrics, processPaperSnapshot, closePaperPosi
 import { parseSpotSymbolFilters } from "./strategy/spotFilters.js";
 import { runBacktest as runHistoricalBacktest, DAY_MS } from "./strategy/backtest.js";
 import { createLatestWriteQueue } from "./strategy/latestWriteQueue.js";
+import { createPaperBackup, readPaperBackupFile } from "./strategy/paperBackup.js";
 
 const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"];
 const BACKTEST_SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
@@ -149,6 +150,8 @@ function App() {
     catch { return createPaperState(); }
   });
   const [paperStorageError, setPaperStorageError] = useState("");
+  const [paperBackupMessage, setPaperBackupMessage] = useState("");
+  const paperBackupInput = useRef(null);
   const [paperRemoteStatus, setPaperRemoteStatus] = useState("LOCAL_ONLY");
   const paperRemoteReady = useRef(false);
   const paperRemoteWriter = useRef(null);
@@ -419,6 +422,36 @@ function App() {
     paperRemoteWriter.current.disable();
     setPaperRemoteStatus("LOCAL_ONLY");
   };
+  const exportPaperBackup = () => {
+    try {
+      const payload = createPaperBackup({ ...paperState, enabled: false });
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = "quantune-coin-paper-backup-" + new Date().toISOString().replace(/[:.]/g, "-") + ".json";
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+      setPaperBackupMessage("Yedek dosyası indirildi. Güvenli bir yerde sakla.");
+    } catch (err) {
+      setPaperBackupMessage(err.message || "Yedek oluşturulamadı.");
+    }
+  };
+  const importPaperBackup = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const restored = await readPaperBackupFile(file);
+      if (!window.confirm("Mevcut Paper Trading kaydı seçtiğin yedekle değiştirilecek. Devam edilsin mi?")) return;
+      setPaperState(restored);
+      setPaperBackupMessage("Yedek yüklendi. Otomatik Paper kapalı bırakıldı; istersen kontrol ettikten sonra manuel başlatabilirsin.");
+    } catch (err) {
+      setPaperBackupMessage(err.message || "Yedek yüklenemedi.");
+    }
+  };
   const togglePaper = () => setPaperState((previous) => ({ ...previous, enabled: !previous.enabled }));
   const resetPaper = () => { if (window.confirm("Sanal bakiye, açık pozisyonlar ve işlem geçmişi sıfırlansın mı?")) setPaperState(createPaperState()); };
   const executeHistoricalBacktest = async () => {
@@ -664,6 +697,12 @@ function App() {
       <div className="section-heading"><div><div className="eyebrow">SIMULATED EXECUTION ENGINE</div><h2>Paper trading masası</h2></div><span className="decision-chip signal-wait">GERÇEK PARA YOK</span></div>
       <div className="paper-subheading"><strong>Kalıcı sunucu kaydı</strong><span>{paperRemoteStatus === "CONNECTED" ? "BAĞLI" : paperRemoteStatus === "CONNECTING" ? "BAĞLANIYOR" : paperRemoteStatus === "ERROR" ? "BAĞLANTI HATASI" : "YALNIZCA TARAYICI"}</span></div>
       <div className="paper-actions"><button className="secondary-button" onClick={paperRemoteStatus === "CONNECTED" ? disconnectPaperStorage : connectPaperStorage} disabled={paperRemoteStatus === "CONNECTING"}>{paperRemoteStatus === "CONNECTED" ? "Sunucu bağlantısını kes" : "Sunucu kaydına bağlan"}</button></div>
+      <div className="paper-actions">
+        <button className="secondary-button" onClick={exportPaperBackup}>Yedeği indir</button>
+        <button className="secondary-button" onClick={() => paperBackupInput.current?.click()}>Yedekten geri yükle</button>
+        <input ref={paperBackupInput} type="file" accept="application/json,.json" onChange={importPaperBackup} hidden />
+      </div>
+      {paperBackupMessage && <div className="paper-safety-note" role="status">{paperBackupMessage}</div>
       <div className="paper-safety-note">Sunucu bağlantısı isteğe bağlıdır. Bağlanırken sunucuda kayıt varsa o yüklenir; kayıt yoksa mevcut yerel kayıt ilk kez aktarılır. Erişim anahtarı tarayıcı depolamasına yazılmaz.</div>
       <div className="paper-toolbar"><div><strong>{paperState.enabled ? "OTOMATİK PAPER AÇIK" : "OTOMATİK PAPER KAPALI"}</strong><small>Yalnızca sanal bakiye · 100 USDT başlangıç · en fazla 2 nakit karşılığı spot pozisyon</small></div><div className="paper-actions"><button className={paperState.enabled ? "secondary-button danger-button" : "primary-button"} onClick={togglePaper} disabled={!storageReady || Boolean(paperStorageError)}>{paperState.enabled ? "Otomatiği durdur" : "Paper otomatiği başlat"}</button><button className="secondary-button" onClick={resetPaper}>Sıfırla</button></div></div>
       {!storageReady && <div className="alert error-alert">Bu tarayıcıda kalıcı yerel depolama kullanılamıyor. Paper otomatik giriş güvenlik için kapalı.</div>}
