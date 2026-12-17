@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createPaperState, getPaperMetrics, processPaperSnapshot, closePaperPosition } from "./paperTrading.js";
 
 function market(symbol="BTCUSDT", price=100, time=Date.now()) {
-  return { symbol, price, exchangeFilters: { stepSize: 0.000001, minQty: 0.000001, maxQty: 1000000, minNotional: 5, source: "TEST" }, candles: [{ open: price, high: price, low: price, close: price, closeTime: time }] };
+  return { symbol, price, binanceBook: { bestBid: price * 0.9999, bestAsk: price * 1.0001, observedAt: time }, exchangeFilters: { stepSize: 0.000001, minQty: 0.000001, maxQty: 1000000, minNotional: 5, source: "TEST" }, candles: [{ open: price, high: price, low: price, close: price, closeTime: time }] };
 }
 function signal(symbol="BTCUSDT", decision="LONG", entry=100) {
   const stop = decision === "LONG" ? entry - 1 : entry + 1;
@@ -324,4 +324,24 @@ test("spot paper mode rejects orders below Binance minimum notional", () => {
   item.exchangeFilters.minNotional = 1000;
   const next = processPaperSnapshot(state, [item], [signal()], now);
   assert.equal(next.positions.length, 0);
+});
+
+
+test("spot paper mode blocks entries without a fresh valid Binance order book", () => {
+  const now = Date.now();
+  const cases = [
+    (item) => { delete item.binanceBook; },
+    (item) => { item.binanceBook.observedAt = now - 11 * 60 * 1000; },
+    (item) => { item.binanceBook.bestAsk = item.binanceBook.bestBid; },
+    (item) => { item.binanceBook.observedAt = now + 1000; }
+  ];
+  for (const mutate of cases) {
+    const state = createPaperState({ startingBalance: 100 });
+    state.enabled = true;
+    const item = market("BTCUSDT", 100, now);
+    mutate(item);
+    const next = processPaperSnapshot(state, [item], [signal()], now);
+    assert.equal(next.positions.length, 0);
+    assert.equal(next.trades.length, 0);
+  }
 });
