@@ -34,6 +34,15 @@ CREATE TABLE IF NOT EXISTS market_candles (
 CREATE INDEX IF NOT EXISTS market_candles_close_time_idx ON market_candles (symbol, timeframe, close_time);
 `;
 
+function normalizeEventTimestamp(event) {
+  const candidate = typeof event?.at === "string" && Number.isFinite(Date.parse(event.at))
+    ? Date.parse(event.at)
+    : (Number.isFinite(event?.timestamp) ? event.timestamp : NaN);
+  if (!Number.isFinite(candidate)) return null;
+  const date = new Date(candidate);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
+
 function safeEqual(left, right) {
   if (typeof left !== "string" || typeof right !== "string" || !left || !right) return false;
   const a = Buffer.from(left);
@@ -97,6 +106,36 @@ export function createPaperStore(db) {
       );
       return result.rows?.[0] || null;
     },
+    async saveSnapshot(state) {
+      if (!state || typeof state !== "object" || Array.isArray(state) || state.mode !== "PAPER_ONLY") {
+        throw new Error("Only a valid PAPER_ONLY state can be persisted.");
+      }
+      if (!Array.isArray(state.events)) throw new Error("Events must be an array.");
+      await ensureSchema();
+      const ownsClient = typeof db.connect === "function";
+      const client = ownsClient ? await db.connect() : db;
+      try {
+        await client.query("BEGIN");
+        const saved = await client.query(
+          "INSERT INTO paper_state (id, state, updated_at) VALUES (1, $1::jsonb, NOW()) ON CONFLICT (id) DO UPDATE SET state = EXCLUDED.state, updated_at = NOW() RETURNING state, updated_at",
+          [JSON.stringify(state)]
+        );
+        for (const event of state.events.slice(-500)) {
+          if (!event || typeof event.id !== "string" || !event.id || typeof event.type !== "string") continue;
+          await client.query(
+            "INSERT INTO paper_events (event_id, event_type, symbol, payload, occurred_at) VALUES ($1, $2, $3, $4::jsonb, $5) ON CONFLICT (event_id) DO NOTHING",
+            [event.id, event.type, typeof event.symbol === "string" ? event.symbol : null, JSON.stringify(event), normalizeEventTimestamp(event)]
+          );
+        }
+        await client.query("COMMIT");
+        return saved.rows?.[0] || null;
+      } catch (error) {
+        try { await client.query("ROLLBACK"); } catch {}
+        throw error;
+      } finally {
+        if (ownsClient) client.release();
+      }
+    },
     async appendEvents(events) {
       if (!Array.isArray(events)) throw new Error("Events must be an array.");
       await ensureSchema();
@@ -105,7 +144,7 @@ export function createPaperStore(db) {
         if (!event || typeof event.id !== "string" || !event.id || typeof event.type !== "string") continue;
         const result = await db.query(
           "INSERT INTO paper_events (event_id, event_type, symbol, payload, occurred_at) VALUES ($1, $2, $3, $4::jsonb, $5) ON CONFLICT (event_id) DO NOTHING",
-          [event.id, event.type, typeof event.symbol === "string" ? event.symbol : null, JSON.stringify(event), typeof event.at === "string" && Number.isFinite(Date.parse(event.at)) ? new Date(event.at).toISOString() : (Number.isFinite(event.timestamp) ? new Date(event.timestamp).toISOString() : null)]
+          [event.id, event.type, typeof event.symbol === "string" ? event.symbol : null, JSON.stringify(event), normalizeEventTimestamp(event)]
         );
         inserted += result.rowCount || 0;
       }
