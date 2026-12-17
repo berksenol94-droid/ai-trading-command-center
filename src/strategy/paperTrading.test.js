@@ -16,15 +16,15 @@ test("paper mode starts paused with 100 USDT and no positions", () => {
   assert.equal(state.balance, 100);
   assert.equal(state.positions.length, 0);
 });
-test("auto paper entry sizes risk at 0.5% and uses the configured 20x portfolio ceiling", () => {
+test("auto paper entry sizes risk at 0.5% and uses the safer default 3x portfolio ceiling", () => {
   const now = Date.now();
   const state = createPaperState({ startingBalance:100 });
   state.enabled = true;
   const next = processPaperSnapshot(state, [market("BTCUSDT",100,now)], [signal()], now);
   assert.equal(next.positions.length, 1);
   assert.ok(next.positions[0].initialQty * Math.abs(100-next.positions[0].stop) <= 0.501);
-  assert.ok(next.positions[0].initialQty * 100 <= 2000);
-  assert.equal(next.settings.maxLeverage, 20);
+  assert.ok(next.positions[0].initialQty * 100 <= 300);
+  assert.equal(next.settings.maxLeverage, 3);
   assert.equal(next.settings.maxOpenPositions, 2);
 });
 test("duplicate candle does not open duplicate position", () => {

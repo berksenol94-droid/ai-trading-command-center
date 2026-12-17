@@ -56,6 +56,8 @@ test("entries are filled at the next candle open, not the signal candle close", 
   assert.ok(firstEntry.estimatedCashRisk <= firstEntry.riskBudget + 0.0001);
   assert.equal(firstEntry.exitReason, "TAKE_PROFIT_2");
   assert.equal(result.metrics.bySide.LONG.trades, result.metrics.totalTrades);
+  assert.equal(result.metrics.signalDiagnostics.technicalLongCandidates, result.metrics.signalDiagnostics.evaluatedCandles);
+  assert.equal(result.metrics.signalDiagnostics.finalLongSignals, result.metrics.signalDiagnostics.evaluatedCandles);
   assert.equal(result.metrics.byScoreBand["75-84"].trades, result.metrics.totalTrades);
 });
 
@@ -160,4 +162,33 @@ test("risk-budget sizing remains the default and preserves the configured risk b
   assert.equal(result.trades.length, 1);
   assert.equal(result.trades[0].sizingMode, "RISK_BUDGET");
   assert.ok(result.trades[0].estimatedCashRisk <= result.trades[0].riskBudget + 0.0001);
+});
+
+
+test("backtest diagnostics separate technical LONG and SHORT candidates from final signals", () => {
+  const candles = [candle(0), candle(1), candle(2), candle(3)];
+  const evaluator = (market) => {
+    if (market.symbol === "BTCUSDT") return longEvaluator(market);
+    const entry = market.price;
+    return {
+      symbol: market.symbol,
+      technicalDecision: "SHORT",
+      decision: "WAIT",
+      score: -80,
+      status: "DERIVATIVES_FILTERED",
+      tradePlan: null
+    };
+  };
+  const result = runBacktest({
+    candlesBySymbol: { BTCUSDT: candles, ETHUSDT: candles },
+    startTime: candles[1].closeTime,
+    endTime: candles[3].closeTime,
+    evaluator
+  });
+  const diagnostics = result.metrics.signalDiagnostics;
+  assert.ok(diagnostics.technicalLongCandidates > 0);
+  assert.ok(diagnostics.technicalShortCandidates > 0);
+  assert.ok(diagnostics.finalLongSignals > 0);
+  assert.equal(diagnostics.finalShortSignals, 0);
+  assert.equal(diagnostics.shortFilteredByDerivatives, diagnostics.technicalShortCandidates);
 });

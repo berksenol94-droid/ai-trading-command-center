@@ -151,7 +151,7 @@ app.get("/api/market", async (req, res) => {
 
 app.post("/api/ai/analyze", async (req, res) => {
   const symbol = String(req.body?.symbol || "").toUpperCase();
-  if (!["BTCUSDT", "ETHUSDT", "SOLUSDT"].includes(symbol)) {
+  if (!["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"].includes(symbol)) {
     return res.status(400).json({ error: "UNSUPPORTED_SYMBOL" });
   }
   try {
