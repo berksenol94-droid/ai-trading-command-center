@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { buildFuturesMarketSnapshot } from "./futuresSnapshot.js";
 
 const NOW = 1_800_000_000_000;
-const intervals = { "5m": 300000, "15m": 900000, "1h": 3600000, "4h": 14400000 };
+const intervals = { "5m": 300000, "15m": 900000, "1h": 3600000, "4h": 14400000, "1d": 86400000 };
 
 function rowsFor(interval) {
   const step = intervals[interval];
