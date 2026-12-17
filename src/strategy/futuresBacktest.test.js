@@ -175,3 +175,10 @@ test("rejects incomplete exchange-filter metadata when filter enforcement is req
     contractInfoBySymbol: {}
   }), /filters are missing/);
 });
+
+test("rejects invalid risk, margin and position-count settings", () => {
+  const candlesBySymbol = { BTCUSDT: bars([[100,101,99,100],[100,101,99,100]]) };
+  assert.throws(() => runFuturesBacktest({ candlesBySymbol, settings: { riskPerTrade: Infinity } }), /settings are invalid/);
+  assert.throws(() => runFuturesBacktest({ candlesBySymbol, settings: { maxOpenPositions: 0 } }), /settings are invalid/);
+  assert.throws(() => runFuturesBacktest({ candlesBySymbol, settings: { maintenanceMarginRate: 0.9, liquidationFeeRate: 0.2 } }), /settings are invalid/);
+});
