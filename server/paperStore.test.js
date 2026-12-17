@@ -202,3 +202,28 @@ test("market candle batches roll back completely when a row insert fails", async
   assert.ok(!calls.includes("COMMIT"));
   assert.ok(calls.includes("RELEASE"));
 });
+
+test("market candle history query is bounded, ordered and normalized", async () => {
+  let queryParams;
+  const store = createPaperStore({ async query(sql, params) {
+    if (sql.startsWith("SELECT symbol, timeframe, open_time")) {
+      queryParams = params;
+      return { rows: [{
+        symbol: "BTCUSDT", timeframe: "5m", open_time: "1800000000000",
+        close_time: "1800000299999", open: "100", high: "102", low: "99",
+        close: "101", volume: "12.5", source: "BINANCE_SPOT"
+      }] };
+    }
+    return { rows: [] };
+  }});
+  const candles = await store.getMarketCandles({
+    symbol: "BTCUSDT", fromTime: 1_800_000_000_000,
+    toTime: 1_800_001_000_000, limit: 250
+  });
+  assert.deepEqual(queryParams, ["BTCUSDT", 1_800_000_000_000, 1_800_001_000_000, 250]);
+  assert.equal(candles[0].openTime, 1_800_000_000_000);
+  assert.equal(candles[0].close, 101);
+  assert.equal(candles[0].volume, 12.5);
+  await assert.rejects(() => store.getMarketCandles({ symbol: "BTCUSDT", fromTime: 1, toTime: 2, limit: 5001 }), /Invalid market candle query/);
+  await assert.rejects(() => store.getMarketCandles({ symbol: "BTCUSDT", fromTime: 2, toTime: 2 }), /Invalid market candle query/);
+});
