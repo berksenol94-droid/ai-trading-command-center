@@ -149,7 +149,8 @@ export function createPaperStore(db) {
         const [symbol, timeframe, openTime, closeTime, open, high, low, close, volume, source] = values;
         if (typeof symbol !== "string" || !/^[A-Z0-9]{3,20}$/.test(symbol) ||
             timeframe !== "5m" || ![openTime, closeTime, open, high, low, close, volume].every(Number.isFinite) ||
-            openTime < 0 || closeTime < openTime || [open, high, low, close].some((price) => price <= 0) ||
+            openTime < 0 || openTime % 300000 !== 0 || closeTime !== openTime + 299999 ||
+            [open, high, low, close].some((price) => price <= 0) ||
             high < low || volume < 0 || source !== "BINANCE_SPOT") {
           throw new Error("Invalid Binance Spot candle; refusing to persist.");
         }
