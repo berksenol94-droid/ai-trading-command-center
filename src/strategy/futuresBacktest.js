@@ -130,7 +130,7 @@ export function runFuturesBacktest({
     const liquidationFee = reason === "LIQUIDATION" ? Math.abs(fill * p.qty) * settings.liquidationFeeRate : 0;
     const returned = Math.max(0, p.margin + gross - fee - liquidationFee);
     free += returned;
-    const net = p.margin + gross - fee - liquidationFee - p.initialMargin - p.entryFee + p.fundingPaid;
+    const net = p.margin + gross - fee - liquidationFee - p.initialMargin - p.entryFee;
     totalFees += fee + liquidationFee;
     p.trade.netPnl = round(net, 6);
     p.trade.exitPrice = round(fill, 8);
