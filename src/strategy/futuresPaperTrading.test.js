@@ -126,3 +126,21 @@ test("liquidation estimate returns null for invalid position inputs", () => {
   assert.equal(estimateFuturesLiquidationPrice(null), null);
   assert.equal(estimateFuturesLiquidationPrice({ side: "LONG", remainingQty: 0, entryPrice: 100, isolatedWallet: 10 }), null);
 });
+
+test("partial take-profit books its PnL exactly once and moves stop to entry", () => {
+  const opened = openFuturesPaperPosition(createFuturesPaperState(), market(), signal("LONG"), NOW);
+  const before = opened.positions[0];
+  const candleMarket = {
+    ...market("BTCUSDT", 104.5),
+    lastClosedCandle: { open: 100, high: 105, low: 100, close: 104.5, closeTime: NOW + 300_000 }
+  };
+  const next = processFuturesPaperSnapshot(opened, [candleMarket], [], NOW + 300_001);
+  assert.equal(next.positions.length, 1);
+  const after = next.positions[0];
+  const expectedPartialQty = before.remainingQty / 2;
+  assert.ok(after.target1Done);
+  assert.equal(after.remainingQty, expectedPartialQty);
+  assert.equal(after.stop, after.entryPrice);
+  assert.ok(Math.abs(after.realizedPartialPnl - next.trades[0].partialExit.pnl) < 1e-8);
+  assert.ok(after.realizedPartialPnl > 0);
+});
