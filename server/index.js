@@ -190,8 +190,7 @@ app.put("/api/paper/state", async (req, res) => {
     if (!state || state.mode !== "PAPER_ONLY" || !Array.isArray(state.positions) || !Array.isArray(state.trades) || !Array.isArray(state.events)) {
       return res.status(400).json({ error: "INVALID_PAPER_STATE" });
     }
-    const saved = await store.saveState(state);
-    await store.appendEvents(state.events);
+    const saved = await store.saveSnapshot(state);
     return res.json({ saved: true, updatedAt: saved?.updated_at || null });
   } catch (error) {
     return res.status(503).json({ error: "PAPER_STORAGE_UNAVAILABLE", message: error.message || "Paper storage unavailable." });
