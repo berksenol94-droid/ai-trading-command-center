@@ -113,6 +113,7 @@ export default function FuturesPaperPanel() {
   ), [snapshot]);
   const metrics = useMemo(() => getFuturesPaperMetrics(state, prices), [state, prices]);
   const dataGapEvent = state.positions.some((position) => position.dataGapPaused) ? (state.events.find((event) => event.type === "DATA_GAP_PAUSE") || null) : null;
+  const hasPausedPosition = state.positions.some((position) => position.dataGapPaused);
   const signals = snapshot?.symbols?.map((market) => ({
     symbol: market.symbol,
     ...evaluateMarket(market, { allowShort: true })
@@ -166,7 +167,7 @@ export default function FuturesPaperPanel() {
         <span>Yön <strong>LONG + SHORT</strong></span>
       </div>
       <div className="fpp-actions">
-        <button className={state.enabled ? "fpp-stop" : "fpp-start"} onClick={toggleEnabled}>
+        <button className={state.enabled ? "fpp-stop" : "fpp-start"} onClick={toggleEnabled} disabled={hasPausedPosition}>
           {state.enabled ? "Paper otomatiğini durdur" : "Paper otomatiğini başlat"}
         </button>
         <button className="fpp-reset" onClick={resetAccount} disabled={state.positions.length > 0}>Hesabı sıfırla</button>
