@@ -5,6 +5,7 @@ import { analyzeDailyStructure } from "./strategy/dailyStructure.js";
 import { createPaperState, getPaperMetrics, processPaperSnapshot, closePaperPosition } from "./strategy/paperTrading.js";
 import { parseSpotSymbolFilters } from "./strategy/spotFilters.js";
 import { runBacktest as runHistoricalBacktest, DAY_MS } from "./strategy/backtest.js";
+import { createLatestWriteQueue } from "./strategy/latestWriteQueue.js";
 
 const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"];
 const BACKTEST_SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
@@ -150,8 +151,23 @@ function App() {
   const [paperStorageError, setPaperStorageError] = useState("");
   const [paperRemoteStatus, setPaperRemoteStatus] = useState("LOCAL_ONLY");
   const paperRemoteReady = useRef(false);
-  const paperRemoteSaving = useRef(false);
-  const paperRemotePendingState = useRef(null);
+  const paperRemoteWriter = useRef(null);
+  if (!paperRemoteWriter.current) {
+    paperRemoteWriter.current = createLatestWriteQueue(async (state) => {
+      const response = await fetch("/api/paper/state", {
+        method: "PUT", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
+        body: JSON.stringify({ state })
+      });
+      if (!response.ok) throw new Error("Sunucu Paper Trading kaydı güncellenemedi.");
+    }, {
+      onSuccess: () => setPaperRemoteStatus("CONNECTED"),
+      onError: (err) => {
+        setPaperRemoteStatus("ERROR");
+        setPaperStorageError(err.message || "Sunucu Paper Trading kaydı güncellenemedi.");
+      }
+    });
+    paperRemoteWriter.current.disable();
+  }
   const [backtestLoading, setBacktestLoading] = useState(false);
   const [backtestError, setBacktestError] = useState("");
   const [backtestResult, setBacktestResult] = useState(null);
@@ -282,33 +298,7 @@ function App() {
     try { localStorage.setItem("ai-trading-paper-spot-v2", JSON.stringify(paperState)); setPaperStorageError(""); }
     catch { setPaperStorageError("Tarayıcı depolaması kullanılamıyor. Güvenlik için yeni paper işlemleri devre dışı bırakılmalıdır."); }
     if (!paperRemoteReady.current) return;
-
-    // Keep only the newest unsent snapshot; serialize writes so rapid state updates cannot be lost.
-    paperRemotePendingState.current = paperState;
-    if (paperRemoteSaving.current) return;
-    paperRemoteSaving.current = true;
-
-    const flushPaperState = async () => {
-      try {
-        while (paperRemoteReady.current && paperRemotePendingState.current) {
-          const nextState = paperRemotePendingState.current;
-          paperRemotePendingState.current = null;
-          const response = await fetch("/api/paper/state", {
-            method: "PUT", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
-            body: JSON.stringify({ state: nextState })
-          });
-          if (!response.ok) throw new Error("Sunucu Paper Trading kaydı güncellenemedi.");
-        }
-        if (paperRemoteReady.current) setPaperRemoteStatus("CONNECTED");
-      } catch (err) {
-        paperRemotePendingState.current = null;
-        setPaperRemoteStatus("ERROR");
-        setPaperStorageError(err.message || "Sunucu Paper Trading kaydı güncellenemedi.");
-      } finally {
-        paperRemoteSaving.current = false;
-      }
-    };
-    flushPaperState();
+    paperRemoteWriter.current.enqueue(paperState);
   }, [paperState]);
   useEffect(() => {
     loadMarket(); loadHealth(); loadIntelligence();
@@ -392,6 +382,7 @@ function App() {
     if (!accessToken) return;
     setPaperRemoteStatus("CONNECTING");
     paperRemoteReady.current = false;
+    paperRemoteWriter.current.disable();
     try {
       const login = await fetch("/api/paper/session", {
         method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
@@ -415,6 +406,7 @@ function App() {
         if (!saved.ok) throw new Error("Mevcut yerel Paper Trading kaydı sunucuya aktarılamadı.");
       }
       paperRemoteReady.current = true;
+      paperRemoteWriter.current.enable();
       setPaperRemoteStatus("CONNECTED");
     } catch (err) {
       paperRemoteReady.current = false;
@@ -425,6 +417,7 @@ function App() {
   const disconnectPaperStorage = async () => {
     try { await fetch("/api/paper/session", { method: "DELETE", credentials: "same-origin" }); } catch {}
     paperRemoteReady.current = false;
+    paperRemoteWriter.current.disable();
     setPaperRemoteStatus("LOCAL_ONLY");
   };
   const togglePaper = () => setPaperState((previous) => ({ ...previous, enabled: !previous.enabled }));
