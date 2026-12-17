@@ -87,7 +87,13 @@ function closeFill(side, rawPrice, costRate) {
   return side === "LONG" ? rawPrice * (1 - costRate) : rawPrice * (1 + costRate);
 }
 
-function currentEquity(balance, positions, marks, feeRate) {
+function currentEquity(balance, positions, marks, feeRate, spotMode = false) {
+  if (spotMode) {
+    return balance + positions.reduce((sum, position) => {
+      const price = marks[position.symbol] ?? position.entry;
+      return sum + price * position.remainingQty - Math.abs(price * position.remainingQty) * feeRate;
+    }, 0);
+  }
   const unrealized = positions.reduce((sum, position) => {
     const price = marks[position.symbol] ?? position.entry;
     const direction = position.side === "LONG" ? 1 : -1;
@@ -190,6 +196,10 @@ export function runBacktest({
   derivativesBySymbol = null
 }) {
   const settings = { ...BACKTEST_DEFAULTS, ...overrides };
+  const spotMode = settings.marketType === "SPOT";
+  if (spotMode && (settings.allowShort !== false || settings.maxLeverage !== 1)) {
+    throw new Error("Spot backtest requires LONG-only and maxLeverage=1.");
+  }
   if (!(settings.startingBalance > 0) || !(settings.riskPerTrade > 0) ||
       !(settings.maxLeverage > 0) || !(settings.feeRate >= 0) ||
       !(settings.spreadRate >= 0) || !(settings.slippageRate >= 0)) {
@@ -253,7 +263,7 @@ export function runBacktest({
     const gross = (fill - position.entry) * direction * qty;
     const fee = Math.abs(fill * qty) * settings.feeRate;
     const net = gross - fee;
-    balance += net;
+    balance += spotMode ? fill * qty - fee : net;
     position.netPnl += net;
     position.remainingQty = Math.max(0, position.remainingQty - qty);
     totalFees += fee;
@@ -282,7 +292,7 @@ export function runBacktest({
     if (!plan || !["LONG", "SHORT"].includes(signal.decision)) return;
     if (signal.decision === "SHORT" && settings.allowShort === false) return;
     if (positions.some((position) => position.symbol === symbol) || positions.length >= settings.maxOpenPositions) return;
-    const equity = currentEquity(balance, positions, lastMarks, settings.feeRate);
+    const equity = currentEquity(balance, positions, lastMarks, settings.feeRate, spotMode);
     const riskBudget = equity * settings.riskPerTrade;
     if (!(riskBudget > 0) || !finite(riskBudget)) return;
     const isLong = signal.decision === "LONG";
@@ -314,7 +324,9 @@ export function runBacktest({
     // In fixed-leverage comparison mode, each position targets equity × targetLeverage.
     // The cap is applied per position; up to maxOpenPositions may be open concurrently.
     const portfolioExposureCap = equity * settings.maxLeverage * (fixedLeverageMode ? settings.maxOpenPositions : 1);
-    const availableNotional = Math.max(0, portfolioExposureCap - usedNotional);
+    const availableNotional = spotMode
+      ? Math.max(0, Math.min(equity - usedNotional, balance))
+      : Math.max(0, portfolioExposureCap - usedNotional);
     const riskQty = riskBudget / riskPerUnit;
     const desiredNotional = fixedLeverageMode
       ? equity * settings.targetLeverage
@@ -323,10 +335,10 @@ export function runBacktest({
     if (!(qty > 0) || !finite(qty)) return;
     const notional = entryFill * qty;
     const entryFee = notional * settings.feeRate;
-    if (notional > equity * settings.maxLeverage + 1e-8 || entryFee >= balance) return;
+    if (notional > equity * settings.maxLeverage + 1e-8 || (spotMode ? notional + entryFee > balance : entryFee >= balance)) return;
 
     const id = symbol + "-" + now;
-    balance -= entryFee;
+    balance -= spotMode ? notional + entryFee : entryFee;
     totalFees += entryFee;
     totalSpread += Math.abs(bar.open * (settings.spreadRate / 2)) * qty;
     totalSlippage += Math.abs(bar.open * settings.slippageRate) * qty;
@@ -382,7 +394,7 @@ export function runBacktest({
     // Funding events inside a 5m candle are booked before that candle's OHLC exit
     // check because intrabar ordering cannot be reconstructed from OHLC data.
     for (const position of [...positions]) {
-      const fundingRows = derivativesBySymbol?.[position.symbol]?.funding || [];
+      const fundingRows = spotMode ? [] : (derivativesBySymbol?.[position.symbol]?.funding || []);
       for (const funding of fundingRows) {
         const fundingTime = Number(funding?.fundingTime);
         const fundingRate = Number(funding?.fundingRate);
