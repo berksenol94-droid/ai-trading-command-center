@@ -46,10 +46,15 @@ test("aligned bullish structure can create a LONG paper candidate", () => {
   assert.ok(result.tradePlan.target2 > result.tradePlan.entry);
 });
 
-test("aligned bearish structure can create a SHORT paper candidate", () => {
+test("aligned bearish structure waits in the spot long-only scanner", () => {
   const result = evaluateMarket(market(-1));
+  assert.equal(result.decision, "WAIT");
+  assert.equal(result.tradePlan, null);
+});
+
+test("SHORT analysis is available only when explicitly enabled for research", () => {
+  const result = evaluateMarket(market(-1), { allowShort: true });
   assert.equal(result.decision, "SHORT");
-  assert.ok(result.score <= -65);
   assert.ok(result.tradePlan.stop > result.tradePlan.entry);
   assert.ok(result.tradePlan.target2 < result.tradePlan.entry);
 });
@@ -75,7 +80,7 @@ test("bearish RSI in bullish range does not add bullish points", () => {
   input.timeframes["5m"].rsi14 = 58;
   input.timeframes["15m"].rsi14 = 58;
   const result = evaluateMarket(input);
-  assert.equal(result.decision, "SHORT");
+  assert.equal(result.decision, "WAIT");
   assert.equal(result.score, -91);
 });
 
