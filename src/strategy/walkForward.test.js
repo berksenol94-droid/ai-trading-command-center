@@ -4,10 +4,12 @@ import { buildWalkForwardWindows, summarizeWalkForwardFolds } from "./walkForwar
 const DAY = 24 * 60 * 60 * 1000;
 test("creates chronological non-overlapping 30-day test windows after warm-up", () => {
   const windows = buildWalkForwardWindows({ startTime: 0, endTime: 105 * DAY, warmupDays: 15, testDays: 30 });
-  assert.equal(windows.length, 2);
+  assert.equal(windows.length, 3);
   assert.deepEqual(windows[0], { warmupStart: 0, testStart: 15 * DAY, testEnd: 45 * DAY - 1 });
   assert.equal(windows[1].testStart, 45 * DAY);
+  assert.equal(windows[2].testStart, 75 * DAY);
   assert.ok(windows[1].testStart > windows[0].testEnd);
+  assert.ok(windows[2].testStart > windows[1].testEnd);
 });
 test("rejects invalid or insufficient walk-forward periods", () => {
   assert.throws(() => buildWalkForwardWindows({ startTime: 10, endTime: 10 }), /geçersiz/);
