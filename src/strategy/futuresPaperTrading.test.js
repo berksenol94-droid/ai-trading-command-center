@@ -90,6 +90,7 @@ test("applies funding and liquidates virtual LONG using mark-price candle", () =
   assert.equal(closed.positions.length, 0);
   assert.equal(closed.trades[0].exitReason, "LIQUIDATION");
   assert.ok(closed.trades[0].fundingPaid > 0);
+  assert.ok(closed.trades[0].netPnl >= -opened.trades[0].initialMargin);
   assert.ok(closed.events.some((event) => event.type === "FUNDING"));
 });
 
