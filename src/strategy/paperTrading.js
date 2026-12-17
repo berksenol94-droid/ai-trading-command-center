@@ -56,7 +56,7 @@ export function getPaperMetrics(state, prices = {}) {
     balance: round(state.balance, 4),
     equity: round(equity, 4),
     unrealizedPnl: round(positionValues.unrealizedPnl, 4),
-    realizedPnl: round(state.balance - state.initialBalance, 4),
+    realizedPnl: round(state.trades.filter((trade) => trade.status === "CLOSED").reduce((sum, trade) => sum + Number(trade.netPnl || 0), 0), 4),
     returnPct: round(((equity / state.initialBalance) - 1) * 100, 3),
     drawdownPct: round(peak > 0 ? ((peak - equity) / peak) * 100 : 0, 3),
     winRate: state.trades.length
