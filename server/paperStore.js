@@ -52,6 +52,21 @@ CREATE TABLE IF NOT EXISTS futures_market_candles (
   CHECK (high >= low AND open > 0 AND high > 0 AND low > 0 AND close > 0 AND volume >= 0 AND quote_volume >= 0 AND trade_count >= 0 AND taker_buy_base_volume >= 0 AND taker_buy_quote_volume >= 0)
 );
 CREATE INDEX IF NOT EXISTS futures_market_candles_close_time_idx ON futures_market_candles (symbol, timeframe, close_time);
+CREATE TABLE IF NOT EXISTS futures_mark_price_candles (
+  symbol TEXT NOT NULL,
+  timeframe TEXT NOT NULL,
+  open_time BIGINT NOT NULL,
+  close_time BIGINT NOT NULL,
+  open NUMERIC NOT NULL,
+  high NUMERIC NOT NULL,
+  low NUMERIC NOT NULL,
+  close NUMERIC NOT NULL,
+  source TEXT NOT NULL DEFAULT 'BINANCE_USDM_MARK_PRICE',
+  stored_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (symbol, timeframe, open_time),
+  CHECK (high >= low AND open > 0 AND high > 0 AND low > 0 AND close > 0)
+);
+CREATE INDEX IF NOT EXISTS futures_mark_price_candles_close_time_idx ON futures_mark_price_candles (symbol, timeframe, close_time);
 CREATE TABLE IF NOT EXISTS futures_funding_rates (
   symbol TEXT NOT NULL,
   funding_time BIGINT NOT NULL,
@@ -245,9 +260,9 @@ export function createPaperStore(db) {
         source: row.source
       }));
     },
-    async saveFuturesMarketBatch({ candles = [], fundingRates = [], markPrices = [] } = {}) {
-      if (!Array.isArray(candles) || !Array.isArray(fundingRates) || !Array.isArray(markPrices) ||
-          candles.length > 100 || fundingRates.length > 100 || markPrices.length > 100) {
+    async saveFuturesMarketBatch({ candles = [], markCandles = [], fundingRates = [], markPrices = [] } = {}) {
+      if (!Array.isArray(candles) || !Array.isArray(markCandles) || !Array.isArray(fundingRates) || !Array.isArray(markPrices) ||
+          candles.length > 100 || markCandles.length > 100 || fundingRates.length > 100 || markPrices.length > 100) {
         throw new Error("Invalid or oversized Futures market batch.");
       }
       const allowedSymbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"];
@@ -274,6 +289,20 @@ export function createPaperStore(db) {
         }
         return values;
       });
+      const markCandleRows = markCandles.map((item) => {
+        const values = [item?.symbol, item?.timeframe, item?.openTime, item?.closeTime,
+          item?.open, item?.high, item?.low, item?.close, item?.source];
+        const [symbol, timeframe, openTime, closeTime, open, high, low, close, source] = values;
+        if (!allowedSymbols.includes(symbol) || timeframe !== "5m" ||
+            ![openTime, closeTime, open, high, low, close].every(Number.isFinite) ||
+            openTime < 0 || openTime % 300000 !== 0 || closeTime !== openTime + 299999 ||
+            [open, high, low, close].some((price) => price <= 0) ||
+            high < Math.max(open, close, low) || low > Math.min(open, close, high) ||
+            source !== "BINANCE_USDM_MARK_PRICE") {
+          throw new Error("Invalid Binance USD-M Futures mark-price candle; refusing to persist.");
+        }
+        return values;
+      });
       const fundingRows = fundingRates.map((item) => {
         const values = [item?.symbol, item?.fundingTime, item?.fundingRate, item?.markPrice, item?.source];
         const [symbol, fundingTime, fundingRate, markPrice, source] = values;
@@ -296,7 +325,7 @@ export function createPaperStore(db) {
         }
         return values;
       });
-      if (!candleRows.length && !fundingRows.length && !markRows.length) return 0;
+      if (!candleRows.length && !markCandleRows.length && !fundingRows.length && !markRows.length) return 0;
       await ensureSchema();
       const ownsClient = typeof db.connect === "function";
       const client = ownsClient ? await db.connect() : db;
@@ -306,6 +335,13 @@ export function createPaperStore(db) {
         for (const values of candleRows) {
           const result = await client.query(
             "INSERT INTO futures_market_candles (symbol, timeframe, open_time, close_time, open, high, low, close, volume, quote_volume, trade_count, taker_buy_base_volume, taker_buy_quote_volume, source) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT (symbol,timeframe,open_time) DO NOTHING",
+            values
+          );
+          inserted += result.rowCount || 0;
+        }
+        for (const values of markCandleRows) {
+          const result = await client.query(
+            "INSERT INTO futures_mark_price_candles (symbol,timeframe,open_time,close_time,open,high,low,close,source) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (symbol,timeframe,open_time) DO NOTHING",
             values
           );
           inserted += result.rowCount || 0;
@@ -353,6 +389,25 @@ export function createPaperStore(db) {
         quoteVolume: Number(row.quote_volume), tradeCount: Number(row.trade_count),
         takerBuyBaseVolume: Number(row.taker_buy_base_volume),
         takerBuyQuoteVolume: Number(row.taker_buy_quote_volume), source: row.source
+      }));
+    },
+    async getFuturesMarkCandles({ symbol, fromTime, toTime, limit = 5000 } = {}) {
+      if (!["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"].includes(symbol) ||
+          !Number.isSafeInteger(fromTime) || !Number.isSafeInteger(toTime) ||
+          fromTime < 0 || toTime <= fromTime ||
+          !Number.isSafeInteger(limit) || limit < 1 || limit > 5000) {
+        throw new Error("Invalid Futures mark candle query.");
+      }
+      await ensureSchema();
+      const result = await db.query(
+        "SELECT symbol,timeframe,open_time,close_time,open,high,low,close,source FROM futures_mark_price_candles WHERE symbol=$1 AND timeframe='5m' AND open_time >= $2 AND open_time <= $3 ORDER BY open_time ASC LIMIT $4",
+        [symbol, fromTime, toTime, limit]
+      );
+      return (result.rows || []).map((row) => ({
+        symbol: row.symbol, timeframe: row.timeframe,
+        openTime: Number(row.open_time), closeTime: Number(row.close_time),
+        open: Number(row.open), high: Number(row.high), low: Number(row.low),
+        close: Number(row.close), source: row.source
       }));
     },
     async getFuturesFundingRates({ symbol, fromTime, toTime, limit = 1000 } = {}) {
