@@ -200,7 +200,7 @@ test("open-position equity marks include estimated exit fees without charging th
   const expectedExitFee = position.lastPrice * position.remainingQty * opened.settings.feeRate;
   const actualEntryFee = position.entry * position.initialQty * opened.settings.feeRate;
   assert.ok(Math.abs(opened.balance - (100 - position.entry * position.initialQty - actualEntryFee)) < 1e-8);
-  assert.ok(Math.abs(getPaperMetrics(opened).equity - (100 - actualEntryFee - expectedExitFee)) < 1e-4);
+  assert.ok(Math.abs(getPaperMetrics(opened).equity - (100 - (position.entry - position.lastPrice) * position.remainingQty - actualEntryFee - expectedExitFee)) < 1e-4);
 });
 
 test("position sizing keeps stop-out loss within risk budget after fees and slippage", () => {
@@ -263,7 +263,7 @@ test("spot paper accounting reserves quote cash and returns sale proceeds on clo
   const entryNotional = position.entry * position.initialQty;
   assert.ok(opened.balance < 100);
   assert.ok(Math.abs(opened.balance - (100 - entryNotional - opened.trades[0].entryFee)) < 1e-6);
-  assert.ok(Math.abs(getPaperMetrics(opened).equity - (100 - opened.trades[0].entryFee - position.lastPrice * position.remainingQty * opened.settings.feeRate)) < 1e-4);
+  assert.ok(Math.abs(getPaperMetrics(opened).equity - (100 - (position.entry - position.lastPrice) * position.remainingQty - opened.trades[0].entryFee - position.lastPrice * position.remainingQty * opened.settings.feeRate)) < 1e-4);
   const closed = closePaperPosition(opened, "BTCUSDT", 101);
   assert.equal(closed.positions.length, 0);
   assert.ok(closed.balance > opened.balance);
