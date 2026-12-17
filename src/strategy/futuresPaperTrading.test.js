@@ -129,4 +129,8 @@ test("pauses Futures paper automation when contract or mark candles have a gap",
   assert.equal(paused.enabled, false);
   assert.equal(paused.positions.length, 1);
   assert.ok(paused.events.some((event) => event.type === "DATA_GAP_PAUSE"));
+  assert.equal(paused.enabled, false);
+  assert.equal(paused.positions[0].dataGapPaused, true);
+  const repeated = processFuturesPaperSnapshot(paused, [gapMarket], [], gapTime + 15000);
+  assert.equal(repeated.events.filter((event) => event.type === "DATA_GAP_PAUSE").length, 1);
 });
