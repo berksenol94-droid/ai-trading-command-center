@@ -10,7 +10,7 @@ Binance USDⓈ-M Futures paper-simulation research dashboard in active developme
 - Paper automation starts OFF and is forced OFF after reload.
 - A separate deterministic historical Futures backtest library supports next-candle entries, isolated collateral, fees, spread/slippage proxies, funding, mark-price liquidation checks and separate LONG/SHORT statistics.
 - Public historical contract/mark candles and funding can be paginated and coverage-checked; closed-candle scanner signals are rebuilt without lookahead.
-- Run `npm run backtest:futures -- --days=30` for a JSON paper report. Futures walk-forward validation remains outstanding.
+- Run `npm run backtest:futures -- --days=30` for a JSON paper report, or `npm run backtest:futures -- --days=90 --folds=3 --warmup-days=15` for chronological out-of-sample folds.
 
 See `docs/FUTURES_PAPER_MODE.md` for exact scope, input contract, limitations and remaining validation gates.
 
