@@ -104,3 +104,28 @@ export function parseFuturesFundingRates(rows, expectedSymbol, now = Date.now())
     Number.isFinite(item.markPrice) && item.markPrice > 0
   );
 }
+
+export function parseClosedFuturesMarkCandles(rows, symbol, now = Date.now()) {
+  if (!FUTURES_SYMBOLS.includes(symbol) || !Array.isArray(rows) || !Number.isFinite(now)) {
+    throw new Error("Invalid Binance USD-M Futures mark-price kline response.");
+  }
+  return rows.map((row) => ({
+    symbol,
+    timeframe: FUTURES_TIMEFRAME,
+    openTime: Number(row?.[0]),
+    open: Number(row?.[1]),
+    high: Number(row?.[2]),
+    low: Number(row?.[3]),
+    close: Number(row?.[4]),
+    closeTime: Number(row?.[6]),
+    source: "BINANCE_USDM_MARK_PRICE"
+  })).filter((candle) =>
+    [candle.openTime, candle.open, candle.high, candle.low, candle.close, candle.closeTime].every(Number.isFinite) &&
+    candle.openTime >= 0 && candle.closeTime < now &&
+    candle.openTime % FUTURES_CANDLE_MS === 0 &&
+    candle.closeTime === candle.openTime + FUTURES_CANDLE_MS - 1 &&
+    [candle.open, candle.high, candle.low, candle.close].every((price) => price > 0) &&
+    candle.high >= Math.max(candle.open, candle.close, candle.low) &&
+    candle.low <= Math.min(candle.open, candle.close, candle.high)
+  );
+}
