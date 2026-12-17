@@ -1,0 +1,132 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  createFuturesPaperState,
+  getFuturesPaperMetrics,
+  processFuturesPaperSnapshot,
+  closeFuturesPaperPosition
+} from "./futuresPaperTrading.js";
+
+const NOW = 1_800_000_000_000;
+const STEP = 300000;
+
+function market({ time = NOW, markPrice = 100, markLow = 99, contractLow = 99.5 } = {}) {
+  const openTime = Math.floor(time / STEP) * STEP - STEP;
+  const closeTime = openTime + STEP - 1;
+  return {
+    symbol: "BTCUSDT",
+    price: markPrice,
+    markPrice,
+    markObservedAt: time,
+    funding: [],
+    candles: [{
+      symbol: "BTCUSDT", timeframe: "5m", openTime, closeTime,
+      open: 100, high: 101, low: contractLow, close: 100,
+      volume: 10, source: "BINANCE_USDM_FUTURES"
+    }],
+    markCandles: [{
+      symbol: "BTCUSDT", timeframe: "5m", openTime, closeTime,
+      open: 100, high: 101, low: markLow, close: markPrice,
+      source: "BINANCE_USDM_MARK_PRICE"
+    }]
+  };
+}
+
+function longSignal() {
+  return {
+    symbol: "BTCUSDT", decision: "LONG", score: 80,
+    tradePlan: { stop: 99, target1: 102, target2: 104 }
+  };
+}
+
+test("opens virtual isolated Futures LONG with risk sizing and liquidation estimate", () => {
+  const state = createFuturesPaperState({ startingBalance: 100, leverage: 5, maxLeverage: 5 });
+  state.enabled = true;
+  const next = processFuturesPaperSnapshot(state, [market()], [longSignal()], NOW);
+  assert.equal(next.mode, "PAPER_ONLY");
+  assert.equal(next.marketType, "FUTURES");
+  assert.equal(next.positions.length, 1);
+  assert.equal(next.positions[0].side, "LONG");
+  assert.equal(next.positions[0].liquidationPrice > 0, true);
+  assert.ok(next.positions[0].margin > 0);
+  assert.equal(next.positions[0].leverage, 5);
+  assert.ok(next.balance < 100);
+  assert.ok(getFuturesPaperMetrics(next).equity <= 100);
+});
+
+test("applies funding and liquidates virtual LONG using mark-price candle", () => {
+  const state = createFuturesPaperState({ startingBalance: 100, leverage: 5, maxLeverage: 5 });
+  state.enabled = true;
+  const opened = processFuturesPaperSnapshot(state, [market()], [longSignal()], NOW);
+  const settlementTime = NOW + 60 * 60 * 1000;
+  const nextTime = NOW + 8 * 60 * 60 * 1000;
+  const nextMarket = market({ time: nextTime, markPrice: 100, markLow: 99, contractLow: 99.5 });
+  const history = Array.from({ length: (nextTime - NOW) / STEP }, (_, index) => {
+    const openTime = NOW + index * STEP;
+    const closeTime = openTime + STEP - 1;
+    const liquidationBar = index === (nextTime - NOW) / STEP - 1;
+    return {
+      symbol: "BTCUSDT", timeframe: "5m", openTime, closeTime,
+      open: 100, high: 101, low: 99.5, close: 100,
+      volume: 10, source: "BINANCE_USDM_FUTURES",
+      markOpen: 100, markHigh: 101, markLow: liquidationBar ? 40 : 99.5,
+      markClose: 100
+    };
+  });
+  nextMarket.candles = history.map(({ markOpen, markHigh, markLow, markClose, ...item }) => item);
+  nextMarket.markCandles = history.map((item) => ({
+    symbol: item.symbol, timeframe: item.timeframe,
+    openTime: item.openTime, closeTime: item.closeTime,
+    open: item.markOpen, high: item.markHigh, low: item.markLow,
+    close: item.markClose, source: "BINANCE_USDM_MARK_PRICE"
+  }));
+  nextMarket.funding = [{
+    symbol: "BTCUSDT", fundingTime: settlementTime,
+    fundingRate: 0.0001, markPrice: 100, source: "BINANCE_USDM_FUTURES"
+  }];
+  const closed = processFuturesPaperSnapshot(opened, [nextMarket], [{
+    symbol: "BTCUSDT", decision: "WAIT"
+  }], nextTime);
+  assert.equal(closed.positions.length, 0);
+  assert.equal(closed.trades[0].exitReason, "LIQUIDATION");
+  assert.ok(closed.trades[0].fundingPaid > 0);
+  assert.ok(closed.events.some((event) => event.type === "FUNDING"));
+});
+
+test("opens SHORT when enabled and supports manual virtual close", () => {
+  const state = createFuturesPaperState({ startingBalance: 100, leverage: 5, maxLeverage: 5 });
+  state.enabled = true;
+  const signal = {
+    symbol: "BTCUSDT", decision: "SHORT", score: 80,
+    tradePlan: { stop: 101, target1: 98, target2: 96 }
+  };
+  const opened = processFuturesPaperSnapshot(state, [market()], [signal], NOW);
+  assert.equal(opened.positions[0].side, "SHORT");
+  const closed = closeFuturesPaperPosition(opened, "BTCUSDT", market({ time: NOW + 60000, markPrice: 99 }), NOW + 60000);
+  assert.equal(closed.positions.length, 0);
+  assert.equal(closed.trades[0].exitReason, "MANUAL_PAPER_CLOSE");
+});
+
+test("daily loss lock blocks new virtual Futures positions", () => {
+  const state = createFuturesPaperState({ startingBalance: 100 });
+  state.enabled = true;
+  state.balance = 98;
+  state.day = new Date(NOW).toISOString().slice(0, 10);
+  state.dayStartEquity = 100;
+  const next = processFuturesPaperSnapshot(state, [market()], [longSignal()], NOW);
+  assert.equal(next.positions.length, 0);
+  assert.ok(next.events.some((event) => event.type === "DAILY_LOCK"));
+});
+
+test("pauses Futures paper automation when contract or mark candles have a gap", () => {
+  const state = createFuturesPaperState({ startingBalance: 100 });
+  state.enabled = true;
+  const opened = processFuturesPaperSnapshot(state, [market()], [longSignal()], NOW);
+  assert.equal(opened.positions.length, 1);
+  const gapTime = NOW + 2 * STEP;
+  const gapMarket = market({ time: gapTime });
+  const paused = processFuturesPaperSnapshot(opened, [gapMarket], [], gapTime);
+  assert.equal(paused.enabled, false);
+  assert.equal(paused.positions.length, 1);
+  assert.ok(paused.events.some((event) => event.type === "DATA_GAP_PAUSE"));
+});
