@@ -64,7 +64,7 @@ export function evaluateMarket(market, options = {}) {
   const longAligned = d4 === 1 && d1 === 1 && d15 === 1;
   const shortAligned = d4 === -1 && d1 === -1 && d15 === -1;
   const decision = score >= threshold && longAligned ? "LONG"
-    : score <= -threshold && shortAligned ? "SHORT" : "WAIT";
+    : options.allowShort === true && score <= -threshold && shortAligned ? "SHORT" : "WAIT";
 
   const reasons = scoreParts.filter((part) => part.points !== 0)
     .map((part) => part.name + ": " + (part.points > 0 ? "+" : "") + part.points);
