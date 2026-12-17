@@ -50,7 +50,8 @@ test("opens a virtual LONG with reserved isolated margin and a liquidation estim
   assert.ok(p.isolatedWallet > 0);
   assert.ok(p.liquidationPrice < p.entryPrice);
   assert.ok(opened.freeBalance < 100);
-  assert.ok(Math.abs(getFuturesPaperMetrics(opened).equity - (100 - p.entryFee)) < 0.02);
+  const expectedEquity = 100 - p.entryFee + (p.markPrice - p.entryPrice) * p.remainingQty;
+  assert.ok(Math.abs(getFuturesPaperMetrics(opened).equity - expectedEquity) < 0.02);
 });
 
 test("opens a virtual SHORT and places liquidation above entry", () => {
