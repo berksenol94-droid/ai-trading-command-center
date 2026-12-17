@@ -1,6 +1,7 @@
 import { calculateIndicators } from "./indicators.js";
 
-const BASE_URL = "https://api.binance.com";
+// Binance documents this no-auth host specifically for public market-data requests.
+const BASE_URL = "https://data-api.binance.vision";
 export const MARKET_SYMBOLS = Object.freeze(["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"]);
 const SYMBOLS = MARKET_SYMBOLS;
 const TIMEFRAMES = ["5m", "15m", "1h", "4h"];
