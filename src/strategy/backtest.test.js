@@ -416,3 +416,49 @@ test("Spot backtest rejects leverage and short-enabled configurations", () => {
     evaluator: longEvaluator
   }), /Spot backtest requires LONG-only and maxLeverage=1/);
 });
+
+test("Futures paper backtest requires mark candles and liquidates from mark-price OHLC", () => {
+  const candles = [
+    candle(0),
+    candle(1),
+    candle(2, { open: 100, high: 100.5, low: 100, close: 100.2 }),
+    candle(3, { open: 100.2, high: 100.4, low: 100.1, close: 100.3 })
+  ];
+  const markCandles = candles.map((item, index) => ({
+    ...item,
+    volume: undefined,
+    source: "BINANCE_USDM_MARK_PRICE",
+    low: index === 2 ? 40 : item.low
+  }));
+  const evaluator = (market) => ({
+    symbol: market.symbol,
+    decision: "LONG",
+    score: 80,
+    tradePlan: {
+      entry: market.price,
+      stop: market.price - 0.1,
+      target1: market.price + 0.2,
+      target2: market.price + 1
+    }
+  });
+  assert.throws(() => runBacktest({
+    candlesBySymbol: { BTCUSDT: candles },
+    startTime: candles[1].closeTime,
+    endTime: candles[3].closeTime,
+    settings: { marketType: "FUTURES", allowShort: true, maxLeverage: 5 },
+    evaluator
+  }), /requires validated Binance USD-M mark-price candles/);
+
+  const result = runBacktest({
+    candlesBySymbol: { BTCUSDT: candles },
+    markPriceCandlesBySymbol: { BTCUSDT: markCandles },
+    startTime: candles[1].closeTime,
+    endTime: candles[3].closeTime,
+    settings: { marketType: "FUTURES", allowShort: true, maxLeverage: 5 },
+    evaluator
+  });
+  assert.equal(result.settings.marketType, "FUTURES");
+  assert.equal(result.trades[0].exitReason, "LIQUIDATION");
+  assert.ok(result.trades[0].liquidationPrice > 0);
+  assert.ok(result.metrics.estimatedFees > 0);
+});
