@@ -2,6 +2,7 @@ import {
   FUTURES_SYMBOLS,
   fetchPublicFuturesJson,
   parseClosedFuturesCandles,
+  parseClosedFuturesMarkCandles,
   parseFuturesMarkPrice,
   parseFuturesFundingRates
 } from "./futuresMarket.js";
@@ -41,8 +42,11 @@ export function createFuturesMarketCollector({
     try {
       const capturedAt = now();
       const batches = await Promise.all(symbols.map(async (symbol) => {
-        const [klineRows, markPayload, fundingRows] = await Promise.all([
+        const [klineRows, markKlineRows, markPayload, fundingRows] = await Promise.all([
           fetchPublicFuturesJson("/fapi/v1/klines", {
+            symbol, interval: "5m", limit: 3
+          }, fetchImpl),
+          fetchPublicFuturesJson("/fapi/v1/markPriceKlines", {
             symbol, interval: "5m", limit: 3
           }, fetchImpl),
           fetchPublicFuturesJson("/fapi/v1/premiumIndex", { symbol }, fetchImpl),
@@ -55,12 +59,14 @@ export function createFuturesMarketCollector({
         ]);
         return {
           candles: parseClosedFuturesCandles(klineRows, symbol, capturedAt),
+          markCandles: parseClosedFuturesMarkCandles(markKlineRows, symbol, capturedAt),
           markPrices: [parseFuturesMarkPrice(markPayload, symbol, capturedAt)],
           fundingRates: parseFuturesFundingRates(fundingRows, symbol, capturedAt)
         };
       }));
       const batch = {
         candles: batches.flatMap((item) => item.candles),
+        markCandles: batches.flatMap((item) => item.markCandles),
         fundingRates: batches.flatMap((item) => item.fundingRates),
         markPrices: batches.flatMap((item) => item.markPrices)
       };
