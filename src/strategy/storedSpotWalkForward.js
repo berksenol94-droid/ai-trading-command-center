@@ -71,13 +71,32 @@ export async function runStoredSpotWalkForward({
     const insufficient = Object.entries(coverage).filter(([, item]) =>
       item.coveragePct < MINIMUM_COVERAGE_PCT
     );
-    if (insufficient.length) {
+    const commonOpenTimes = (candlesBySymbol[symbols[0]] || [])
+      .filter((candle) => candle.openTime >= window.warmupStart && candle.openTime <= window.testEnd)
+      .map((candle) => candle.openTime)
+      .filter((openTime) => symbols.every((symbol) =>
+        (candlesBySymbol[symbol] || []).some((candle) =>
+          candle.openTime === openTime &&
+          candle.openTime >= window.warmupStart &&
+          candle.openTime <= window.testEnd
+        )
+      ));
+    const commonCoveragePct = Number((commonOpenTimes.length / expectedCandles * 100).toFixed(3));
+    if (insufficient.length || commonCoveragePct < MINIMUM_COVERAGE_PCT) {
       const details = insufficient.map(([symbol, item]) =>
         symbol + " " + item.coveragePct + "%"
-      ).join(", ");
+      );
+      if (commonCoveragePct < MINIMUM_COVERAGE_PCT) {
+        details.push("shared timestamps " + commonCoveragePct + "%");
+      }
       throw new Error("Walk-forward fold " + (index + 1) +
-        " rejected: candle coverage below " + MINIMUM_COVERAGE_PCT + "% (" + details + ").");
+        " rejected: candle coverage below " + MINIMUM_COVERAGE_PCT + "% (" + details.join(", ") + ").");
     }
+    coverage.sharedTimestamps = {
+      expectedCandles,
+      availableCandles: commonOpenTimes.length,
+      coveragePct: commonCoveragePct
+    };
 
     const result = runBacktest({
       candlesBySymbol,
