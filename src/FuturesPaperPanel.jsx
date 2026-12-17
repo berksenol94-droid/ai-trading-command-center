@@ -75,7 +75,15 @@ export default function FuturesPaperPanel() {
       if (payload?.market !== "BINANCE_USDM_FUTURES" ||
           payload?.safety?.mode !== "PAPER_ONLY" ||
           payload?.safety?.realOrdersEnabled !== false ||
-          !Array.isArray(payload?.symbols) || payload.symbols.length !== 4) {
+          !Array.isArray(payload?.symbols) || payload.symbols.length !== 4 ||
+          payload.symbols.some((market) =>
+            !market?.symbol || !Number.isFinite(market.markPrice) ||
+            !Number.isFinite(market.markObservedAt) ||
+            !Array.isArray(market.candles) || market.candles.length === 0 ||
+            !Array.isArray(market.markCandles) || market.markCandles.length === 0 ||
+            !Array.isArray(market.funding) || !market.timeframes ||
+            !["5m", "15m", "1h", "4h"].every((timeframe) => market.timeframes[timeframe])
+          )) {
         throw new Error("Futures piyasa verisi güvenlik/doğrulama kontrolünden geçmedi.");
       }
       const markets = payload.symbols;
