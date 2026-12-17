@@ -136,3 +136,11 @@ test("fails closed when supplied mark-price history misses a contract candle", (
     markPriceCandlesBySymbol: { BTCUSDT: mark }
   }), /mark-price candles do not cover/);
 });
+
+test("final equity curve closes at the realized end-of-test balance", () => {
+  const result = runFuturesBacktest({
+    candlesBySymbol: { BTCUSDT: bars([[100,101,99,100],[100,101,99,100],[100,101,99,100]]) },
+    signalsBySymbol: { BTCUSDT: [longSignal(T + 300000 - 1)] }
+  });
+  assert.equal(result.equityCurve.at(-1).equity, result.metrics.endingBalance);
+});
