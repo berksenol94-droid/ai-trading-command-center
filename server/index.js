@@ -234,7 +234,6 @@ app.get("/api/paper/candles", async (req, res) => {
 
 app.get("/api/paper/futures/candles", async (req, res) => {
   res.set("Cache-Control", "no-store");
-  if (!isPaperSessionValid(req)) return res.status(401).json({ error: "UNAUTHORIZED" });
   const symbol = String(req.query.symbol || "").toUpperCase();
   const fromTime = Number(req.query.from);
   const toTime = Number(req.query.to);
