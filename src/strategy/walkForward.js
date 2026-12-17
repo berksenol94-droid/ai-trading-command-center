@@ -25,7 +25,7 @@ export function summarizeWalkForwardFolds(folds) {
   const rows = folds.map((fold, index) => {
     const metrics = fold?.metrics;
     if (!metrics || !finite(metrics.returnPct) || !finite(metrics.maxDrawdownPct) ||
-        !finite(metrics.totalTrades) || !finite(metrics.winRatePct) || !finite(metrics.profitFactor)) {
+        !finite(metrics.totalTrades) || !finite(metrics.winRatePct) || !(metrics.profitFactor === null || finite(metrics.profitFactor))) {
       throw new Error("Walk-forward pencere " + (index + 1) + " için metrikler eksik veya geçersiz.");
     }
     return {
