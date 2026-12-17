@@ -144,3 +144,15 @@ test("final equity curve closes at the realized end-of-test balance", () => {
   });
   assert.equal(result.equityCurve.at(-1).equity, result.metrics.endingBalance);
 });
+
+test("allows a pre-fold warmup signal to enter on the first out-of-sample candle", () => {
+  const candles = bars([[100,101,99,100],[100,101,99,100],[100,101,99,100]]);
+  const result = runFuturesBacktest({
+    candlesBySymbol: { BTCUSDT: candles },
+    signalsBySymbol: { BTCUSDT: [longSignal(T + 300000 - 1)] },
+    startTime: T + 600000 - 1,
+    endTime: T + 900000 - 1
+  });
+  assert.equal(result.trades.length, 1);
+  assert.equal(result.trades[0].openedAt, T + 300000);
+});
