@@ -170,3 +170,35 @@ test("market candle storage validates Spot-only data and deduplicates repeated c
   await assert.rejects(() => store.saveMarketCandles([{ ...candle, source: "OTHER_EXCHANGE" }]), /Invalid Binance Spot candle/);
   await assert.rejects(() => store.saveMarketCandles([{ ...candle, closeTime: candle.openTime + 1000 }]), /Invalid Binance Spot candle/);
 });
+
+test("market candle batches roll back completely when a row insert fails", async () => {
+  const calls = [];
+  let inserts = 0;
+  const client = {
+    async query(sql) {
+      calls.push(sql);
+      if (sql.startsWith("INSERT INTO market_candles")) {
+        inserts += 1;
+        if (inserts === 2) throw new Error("candle insert failed");
+        return { rowCount: 1, rows: [] };
+      }
+      return { rowCount: 0, rows: [] };
+    },
+    release() { calls.push("RELEASE"); }
+  };
+  const pool = {
+    async query() { return { rowCount: 0, rows: [] }; },
+    async connect() { return client; }
+  };
+  const store = createPaperStore(pool);
+  const candle = {
+    symbol: "BTCUSDT", timeframe: "5m", openTime: 1_800_000_000_000,
+    closeTime: 1_800_000_299_999, open: 100, high: 102, low: 99,
+    close: 101, volume: 12.5, source: "BINANCE_SPOT"
+  };
+  await assert.rejects(() => store.saveMarketCandles([candle, { ...candle, symbol: "ETHUSDT" }]), /candle insert failed/);
+  assert.ok(calls.includes("BEGIN"));
+  assert.ok(calls.includes("ROLLBACK"));
+  assert.ok(!calls.includes("COMMIT"));
+  assert.ok(calls.includes("RELEASE"));
+});
