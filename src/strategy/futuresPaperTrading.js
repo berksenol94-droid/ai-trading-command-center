@@ -104,8 +104,9 @@ function applyExit(state, position, quantity, rawPrice, reason, candleTime) {
   const feeRate = state.settings.feeRate + (reason === "LIQUIDATION" ? state.settings.liquidationFeeRate : 0);
   const fee = Math.abs(adverse * quantity) * feeRate;
   const gross = (adverse - position.entry) * direction * quantity;
-  const net = gross - fee;
+  let net = gross - fee;
   const marginRelease = position.margin * (quantity / position.remainingQty);
+  if (reason === "LIQUIDATION") net = Math.max(net, -position.margin - position.netPnl);
   state.balance += marginRelease + net;
   position.margin = Math.max(0, position.margin - marginRelease);
   position.netPnl += net;
