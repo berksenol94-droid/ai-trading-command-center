@@ -357,7 +357,10 @@ export function runBacktest({
     const notional = entryFill * qty;
     const entryFee = notional * settings.feeRate;
     if (notional > equity * settings.maxLeverage + 1e-8 || (spotMode ? notional + entryFee > balance : entryFee >= balance)) return;
-    const positionLeverage = Math.max(1, notional / equity);
+    const positionLeverage = futuresMode
+      ? (settings.targetLeverage ?? settings.maxLeverage)
+      : Math.max(1, notional / equity);
+    const initialMargin = notional / positionLeverage;
     const liquidationPrice = futuresMode ? estimateIsolatedLiquidationPrice({
       side: signal.decision,
       entryPrice: entryFill,
@@ -376,7 +379,8 @@ export function runBacktest({
     const trade = {
       id, symbol, side: signal.decision, status: "OPEN",
       openedAt: now, entryPrice: round(entryFill, 8), initialQty: round(qty, 10),
-      notional: round(notional, 4), leverage: round(notional / equity, 3),
+      notional: round(notional, 4), leverage: round(positionLeverage, 3),
+      initialMargin: round(initialMargin, 6),
       liquidationPrice: liquidationPrice === null ? null : round(liquidationPrice, 8),
       stop: round(plan.stop, 8), target1: round(plan.target1, 8), target2: round(plan.target2, 8),
       riskBudget: round(riskBudget, 4), entryFee: round(entryFee, 6),
@@ -400,7 +404,7 @@ export function runBacktest({
       id, tradeId: id, symbol, side: signal.decision, entry: entryFill,
       initialQty: qty, remainingQty: qty, stop: plan.stop, target1: plan.target1,
       target2: plan.target2, target1Done: false, netPnl: -entryFee,
-      liquidationPrice,
+      liquidationPrice, initialMargin,
       openedAt: now, lastFundingTime: now, fundingPaid: 0
     });
   }
