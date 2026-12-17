@@ -14,7 +14,7 @@ async function fetchCandles(symbol, startTime, endTime) {
   let cursor = startTime;
   let page = 0;
   while (cursor <= endTime && page < 40) {
-    const url = new URL("https://api.binance.com/api/v3/klines");
+    const url = new URL("https://data-api.binance.vision/api/v3/klines");
     for (const [key, value] of Object.entries({ symbol, interval: "5m", startTime: String(cursor), endTime: String(endTime), limit: "1000" })) url.searchParams.set(key, value);
     let rows;
     let lastError;
