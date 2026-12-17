@@ -16,6 +16,7 @@
 3. Indicators are calculated from closed candles only.
 4. Scanner produces LONG or WAIT by default; bearish conditions are WAIT in the spot strategy.
 5. Paper engine independently validates LONG-only, fresh data, stop/target geometry, risk budget, daily loss limit, available quote cash and Binance Spot exchange quantity/notional filters.
+6. Historical Spot backtests reserve notional plus entry fee from quote cash, mark open inventory at market less estimated exit fee, and credit net sale proceeds on partial/full exits. The derivatives-research simulation retains its separate accounting path.
 6. The paper engine reserves quote cash plus entry fee; exit proceeds are returned net of fees.
 7. UI displays market structure, signal evidence, paper ledger and risk metrics.
 8. Optional AI commentary may explain public market evidence but cannot authorize a trade or override local checks.
