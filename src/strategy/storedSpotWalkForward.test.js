@@ -65,3 +65,32 @@ test("rejects low shared timestamp coverage even when each symbol passes individ
     }
   }), /shared timestamps 99.305%/);
 });
+
+test("runs a complete out-of-sample Spot fold and reports coverage", async () => {
+  const shortEnd = start + 2 * DAY - 1;
+  const candles = Array.from({ length: 2 * DAY / FIVE_MINUTES }, (_, index) => {
+    const openTime = start + index * FIVE_MINUTES;
+    return {
+      symbol: "BTCUSDT", timeframe: "5m", openTime,
+      closeTime: openTime + FIVE_MINUTES - 1,
+      open: 100, high: 101, low: 99, close: 100, volume: 10,
+      source: "BINANCE_SPOT"
+    };
+  });
+  const report = await runStoredSpotWalkForward({
+    symbols: ["BTCUSDT"],
+    startTime: start,
+    endTime: shortEnd,
+    warmupDays: 1,
+    testDays: 1,
+    evaluator: () => ({ decision: "WAIT", status: "WAIT" }),
+    fetchImpl: async () => ({ ok: true, json: async () => ({
+      symbol: "BTCUSDT", timeframe: "5m", source: "BINANCE_SPOT", candles
+    }) })
+  });
+  assert.equal(report.mode, "STORED_BINANCE_SPOT_WALK_FORWARD");
+  assert.equal(report.summary.foldCount, 1);
+  assert.equal(report.folds[0].coverage.BTCUSDT.coveragePct, 100);
+  assert.equal(report.folds[0].coverage.sharedTimestamps.coveragePct, 100);
+  assert.equal(report.folds[0].metrics.totalTrades, 0);
+});
