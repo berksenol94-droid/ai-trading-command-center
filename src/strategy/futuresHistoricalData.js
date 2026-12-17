@@ -45,15 +45,51 @@ function coverageFor(candles, startTime, endTime, intervalMs) {
   };
 }
 
-async function getJson(fetchImpl, url) {
+async function getJsonValue(fetchImpl, url) {
   const response = await fetchImpl(url, { method: "GET", headers: { accept: "application/json" } });
   if (!response?.ok) {
     const detail = response ? " HTTP " + response.status : "";
     throw new Error("Binance USDⓈ-M historical endpoint failed:" + detail);
   }
-  const data = await response.json();
+  return response.json();
+}
+
+async function getJson(fetchImpl, url) {
+  const data = await getJsonValue(fetchImpl, url);
   if (!Array.isArray(data)) throw new Error("Binance USDⓈ-M historical response was not an array.");
   return data;
+}
+
+function parseContractInfo(exchangeInfo, symbols) {
+  const records = new Map((exchangeInfo?.symbols || []).map((item) => [item.symbol, item]));
+  const result = {};
+  for (const symbol of symbols) {
+    const item = records.get(symbol);
+    if (!item || item.status !== "TRADING" || item.contractType !== "PERPETUAL" ||
+        item.quoteAsset !== "USDT" || item.marginAsset !== "USDT") {
+      throw new Error(symbol + " is not an active Binance USDⓈ-M USDT perpetual contract.");
+    }
+    const filters = Object.fromEntries((item.filters || []).map((filter) => [filter.filterType, filter]));
+    const marketLot = filters.MARKET_LOT_SIZE;
+    const lot = marketLot && Number(marketLot.stepSize) > 0 ? marketLot : filters.LOT_SIZE;
+    const notional = filters.NOTIONAL?.minNotional ?? filters.MIN_NOTIONAL?.notional;
+    const tickSize = Number(filters.PRICE_FILTER?.tickSize);
+    const stepSize = Number(lot?.stepSize);
+    const minQty = Number(lot?.minQty);
+    const minNotional = Number(notional);
+    if (![tickSize, stepSize, minQty, minNotional].every((value) => Number.isFinite(value) && value > 0)) {
+      throw new Error(symbol + " has incomplete exchange order filters.");
+    }
+    result[symbol] = {
+      contractType: item.contractType,
+      quoteAsset: item.quoteAsset,
+      marginAsset: item.marginAsset,
+      tickSize, stepSize, minQty,
+      maxQty: Number(lot?.maxQty),
+      minNotional
+    };
+  }
+  return result;
 }
 
 async function fetchKlines({ fetchImpl, baseUrl, symbol, interval, startTime, endTime, limit, endpoint }) {
@@ -151,6 +187,8 @@ export async function fetchFuturesHistoricalData({
     throw new Error("Binance page limits are outside the public endpoint limits.");
   }
   const uniqueSymbols = [...new Set(symbols)];
+  const exchangeInfo = await getJsonValue(fetchImpl, new URL("/fapi/v1/exchangeInfo", baseUrl).toString());
+  const contractInfoBySymbol = parseContractInfo(exchangeInfo, uniqueSymbols);
   const result = await Promise.all(uniqueSymbols.map(async (symbol) => {
     const [contract, mark, funding] = await Promise.all([
       fetchKlines({ fetchImpl, baseUrl, symbol, interval, startTime, endTime, limit: candleLimit, endpoint: "/fapi/v1/klines" }),
@@ -189,6 +227,7 @@ export async function fetchFuturesHistoricalData({
     candlesBySymbol: Object.fromEntries(Object.entries(bySymbol).map(([s, v]) => [s, v.candles])),
     markPriceCandlesBySymbol: Object.fromEntries(Object.entries(bySymbol).map(([s, v]) => [s, v.markPriceCandles])),
     fundingBySymbol: Object.fromEntries(Object.entries(bySymbol).map(([s, v]) => [s, v.funding])),
+    contractInfoBySymbol,
     coverageBySymbol: Object.fromEntries(Object.entries(bySymbol).map(([s, v]) => [s, v.coverage])),
     pagesBySymbol: Object.fromEntries(Object.entries(bySymbol).map(([s, v]) => [s, v.pages]))
   };
