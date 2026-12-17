@@ -292,7 +292,10 @@ export function runBacktest({
     const gross = (fill - position.entry) * direction * qty;
     const effectiveFeeRate = settings.feeRate + (reason === "LIQUIDATION" ? (settings.liquidationFeeRate ?? 0.005) : 0);
     const fee = Math.abs(fill * qty) * effectiveFeeRate;
-    const net = gross - fee;
+    let net = gross - fee;
+    if (futuresMode && reason === "LIQUIDATION" && position.initialMargin > 0) {
+      net = Math.max(net, -position.initialMargin - position.netPnl);
+    }
     balance += spotMode ? fill * qty - fee : net;
     position.netPnl += net;
     if (futuresMode && position.initialMargin > 0) {
