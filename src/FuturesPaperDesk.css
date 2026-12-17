@@ -23,3 +23,15 @@
  .futures-toolbar { align-items:flex-start; }
  .futures-order-actions > button { flex:1; min-width:125px; }
 }
+
+/* Keep legacy Spot UI out of the active Futures-first dashboard. */
+.futures-primary-view > .hero,
+.futures-primary-view > .safety-strip,
+.futures-primary-view > .account-panel,
+.futures-primary-view > .section-block,
+.futures-primary-view > .signal-detail,
+.futures-primary-view > .backtest-panel,
+.futures-primary-view > .paper-panel,
+.futures-primary-view > .detail-layout,
+.futures-primary-view > .ai-panel,
+.futures-primary-view > .footer { display: none !important; }
