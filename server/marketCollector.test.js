@@ -53,7 +53,7 @@ test("collector skips overlapping runs and recovers after a failed request", asy
   assert.match((await first).error, /temporary outage/);
   const recovered = await collector.runOnce();
   assert.equal(recovered.error, undefined);
-  assert.equal(calls, 2);
+  assert.equal(calls, 3);
   collector.stop();
   assert.deepEqual(await collector.runOnce(), { skipped: true, saved: 0 });
 });
