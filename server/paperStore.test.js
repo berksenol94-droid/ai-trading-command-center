@@ -282,6 +282,7 @@ test("Futures market batch validates and atomically persists candles, funding an
 test("Futures market batch rolls back all writes when one insert fails", async () => {
   const calls = [];
   const client = {
+    release() {},
     async query(sql) {
       calls.push(sql);
       if (sql.startsWith("INSERT INTO futures_funding_rates")) throw new Error("funding write failed");
