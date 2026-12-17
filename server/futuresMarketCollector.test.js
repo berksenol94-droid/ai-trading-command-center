@@ -21,6 +21,9 @@ test("collector atomically saves closed Futures candles, funding and mark snapsh
           kline(NOW - 600000), kline(NOW - 300000), kline(NOW)
         ] };
       }
+      if (path.endsWith("/markPriceKlines")) {
+        return { ok: true, json: async () => [kline(NOW - 300000), kline(NOW)] };
+      }
       if (path.endsWith("/premiumIndex")) {
         return { ok: true, json: async () => ({
           symbol: "BTCUSDT", markPrice: "101", indexPrice: "100.9",
@@ -40,6 +43,8 @@ test("collector atomically saves closed Futures candles, funding and mark snapsh
   const result = await collector.runOnce();
   assert.equal(result.fetched, 2);
   assert.equal(result.fundingRecords, 1);
+  assert.equal(savedBatch.markCandles.length, 1);
+  assert.equal(savedBatch.markCandles[0].source, "BINANCE_USDM_MARK_PRICE");
   assert.equal(result.markSnapshots, 1);
   assert.equal(result.saved, 4);
   assert.equal(savedBatch.candles[0].source, "BINANCE_USDM_FUTURES");
