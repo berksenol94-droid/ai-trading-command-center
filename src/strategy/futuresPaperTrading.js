@@ -57,7 +57,7 @@ export function estimateFuturesLiquidationPrice(position, maintenanceMarginRate 
   const entry = Number(position?.entryPrice);
   const wallet = Number(position?.isolatedWallet);
   if (!(qty > 0) || !(entry > 0) || !Number.isFinite(wallet) || !(maintenanceMarginRate >= 0 && maintenanceMarginRate < 1)) return null;
-  const mmr = maintenanceMarginRate;
+  const mmr = maintenanceMarginRate + FUTURES_PAPER_DEFAULTS.liquidationFeeRate;
   const raw = position.side === "LONG"
     ? (entry * qty - wallet) / (qty * (1 - mmr))
     : (wallet + entry * qty) / (qty * (1 + mmr));
@@ -124,8 +124,9 @@ function closePosition(state, position, rawExit, reason, now) {
   const grossPnl = (exitPrice - position.entryPrice) *
     (position.side === "LONG" ? 1 : -1) * position.remainingQty;
   const exitFee = Math.abs(exitPrice * position.remainingQty) * state.settings.feeRate;
-  const released = Math.max(0, position.isolatedWallet + grossPnl - exitFee);
-  const netPnl = position.isolatedWallet + grossPnl - exitFee - position.initialMargin;
+  const liquidationFee = reason === "LIQUIDATION" ? Math.abs(exitPrice * position.remainingQty) * state.settings.liquidationFeeRate : 0;
+  const released = Math.max(0, position.isolatedWallet + grossPnl - exitFee - liquidationFee);
+  const netPnl = (position.isolatedWallet + grossPnl - exitFee - liquidationFee - position.initialMargin) + Number(position.realizedPartialPnl || 0);
   state.freeBalance += released;
   const trade = state.trades.find((t) => t.id === position.tradeId);
   if (trade) {
@@ -186,7 +187,7 @@ export function openFuturesPaperPosition(stateInput, market, signal, now = Date.
     entryPrice, markPrice: Number(market.markPrice),
     initialQty: quantity, remainingQty: quantity,
     initialMargin, isolatedWallet: initialMargin - entryFee,
-    entryFee, fundingPaid: 0,
+    entryFee, fundingPaid: 0, realizedPartialPnl: 0,
     stop, target1, target2, target1Done: false,
     openedAt: new Date(now).toISOString(),
     liquidationPrice: null,
@@ -258,6 +259,7 @@ export function processFuturesPaperSnapshot(previous, markets, signals, now = Da
         state.freeBalance += Math.max(0, releasedMargin + pnl - fee);
         position.isolatedWallet -= releasedMargin;
         position.initialMargin -= releasedMargin;
+        position.realizedPartialPnl = Number(position.realizedPartialPnl || 0) + pnl - fee;
         position.remainingQty -= qty;
         position.target1Done = true;
         position.stop = position.entryPrice;
