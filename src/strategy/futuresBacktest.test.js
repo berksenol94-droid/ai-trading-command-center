@@ -156,3 +156,22 @@ test("allows a pre-fold warmup signal to enter on the first out-of-sample candle
   assert.equal(result.trades.length, 1);
   assert.equal(result.trades[0].openedAt, T + 300000);
 });
+
+test("applies Binance quantity step, minimum quantity and notional filters", () => {
+  const result = runFuturesBacktest({
+    candlesBySymbol: { BTCUSDT: bars([[100,101,99,100],[100,101,99,100],[100,101,99,100]]) },
+    contractInfoBySymbol: {
+      BTCUSDT: { tickSize: 0.5, stepSize: 0.1, minQty: 0.1, maxQty: 100, minNotional: 5 }
+    },
+    signalsBySymbol: { BTCUSDT: [longSignal(T + 300000 - 1)] }
+  });
+  assert.equal(result.settings.exchangeFiltersApplied, true);
+  assert.equal(result.trades[0].quantity, 0.2);
+});
+
+test("rejects incomplete exchange-filter metadata when filter enforcement is requested", () => {
+  assert.throws(() => runFuturesBacktest({
+    candlesBySymbol: { BTCUSDT: bars([[100,101,99,100],[100,101,99,100]]) },
+    contractInfoBySymbol: {}
+  }), /filters are missing/);
+});
