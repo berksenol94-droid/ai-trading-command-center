@@ -34,3 +34,34 @@ test("fails closed when a historical fold has less than 99.5% candle coverage", 
     }) })
   }), /coverage below 99.5%/);
 });
+
+test("rejects low shared timestamp coverage even when each symbol passes individually", async () => {
+  const shortStart = start;
+  const shortEnd = shortStart + 2 * DAY - 1;
+  const rows = Array.from({ length: 2 * DAY / FIVE_MINUTES }, (_, index) => {
+    const openTime = shortStart + index * FIVE_MINUTES;
+    return {
+      symbol: "BTCUSDT", timeframe: "5m", openTime,
+      closeTime: openTime + FIVE_MINUTES - 1,
+      open: 100, high: 101, low: 99, close: 100, volume: 10,
+      source: "BINANCE_SPOT"
+    };
+  });
+  await assert.rejects(() => runStoredSpotWalkForward({
+    symbols: ["BTCUSDT", "ETHUSDT"],
+    startTime: shortStart,
+    endTime: shortEnd,
+    warmupDays: 1,
+    testDays: 1,
+    fetchImpl: async (url) => {
+      const symbol = new URL(url, "https://local.test").searchParams.get("symbol");
+      const missing = symbol === "BTCUSDT" ? new Set([100, 200]) : new Set([300, 400]);
+      const candles = rows
+        .filter((_, index) => !missing.has(index))
+        .map((candle) => ({ ...candle, symbol }));
+      return { ok: true, json: async () => ({
+        symbol, timeframe: "5m", source: "BINANCE_SPOT", candles
+      }) };
+    }
+  }), /shared timestamps 99.305%/);
+});
