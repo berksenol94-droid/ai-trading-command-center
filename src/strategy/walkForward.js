@@ -8,7 +8,7 @@ export function buildWalkForwardWindows({ startTime, endTime, warmupDays = 15, t
     throw new Error("Walk-forward zaman aralığı veya pencere ayarları geçersiz.");
   }
   const windows = [];
-  for (let testStart = startTime + warmupDays * day; testStart + testDays * day <= endTime; testStart += stepDays * day) {
+  for (let testStart = startTime + warmupDays * day; testStart + testDays * day - 1 <= endTime; testStart += stepDays * day) {
     windows.push({
       warmupStart: testStart - warmupDays * day,
       testStart,
