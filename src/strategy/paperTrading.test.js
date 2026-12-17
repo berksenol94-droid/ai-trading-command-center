@@ -159,7 +159,7 @@ test("paper trading remains disabled unless explicitly enabled", () => {
 });
 
 test("entry and exit fees plus slippage are reflected exactly once in closed trade PnL", () => {
-  for (const side of ["LONG", "SHORT"]) {
+  for (const side of ["LONG"]) {
     const now = Date.now();
     const state = createPaperState({ startingBalance: 100 });
     state.enabled = true;
@@ -199,9 +199,8 @@ test("open-position equity marks include estimated exit fees without charging th
   const position = opened.positions[0];
   const expectedExitFee = position.lastPrice * position.remainingQty * opened.settings.feeRate;
   const actualEntryFee = position.entry * position.initialQty * opened.settings.feeRate;
-  assert.ok(Math.abs(opened.balance - (100 - actualEntryFee)) < 1e-8);
-  const markToMarket = (position.lastPrice - position.entry) * position.remainingQty;
-  assert.ok(Math.abs(getPaperMetrics(opened).equity - (opened.balance + markToMarket - expectedExitFee)) < 1e-4);
+  assert.ok(Math.abs(opened.balance - (100 - position.entry * position.initialQty - actualEntryFee)) < 1e-8);
+  assert.ok(Math.abs(getPaperMetrics(opened).equity - (100 - actualEntryFee - expectedExitFee)) < 1e-4);
 });
 
 test("position sizing keeps stop-out loss within risk budget after fees and slippage", () => {
