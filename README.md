@@ -41,7 +41,8 @@ The optional legacy Futures account panel is read-only and is not used by the sp
 
 - Paper state is stored in this browser's localStorage. It is not synchronized across devices and is not durable server-side storage.
 - Cash is reserved when a simulated LONG is opened; sale proceeds are returned on close.
-- Position sizing is constrained by both stop-risk budget and available USDT cash.
+- Position sizing is constrained by stop-risk budget, available USDT cash and Binance Spot LOT_SIZE/MARKET_LOT_SIZE/MIN_NOTIONAL filters.
+- Missing or invalid exchange filters block new paper entries.
 - Fees and adverse slippage are deducted at simulated entry and exit.
 - Stop/target conflicts within one candle use conservative stop-first handling.
 - TP1 sells half and moves the remaining stop to entry; TP2 closes the remainder.
