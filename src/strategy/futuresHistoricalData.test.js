@@ -89,3 +89,23 @@ test("signal adapter never creates a decision before sufficient closed higher-ti
   assert.equal(result.signalModel, "DETERMINISTIC_MULTI_TIMEFRAME_CLOSED_CANDLE");
   assert.ok(result.signalsBySymbol.BTCUSDT.every((signal) => signal.signalCandleCloseTime <= candles.at(-1).closeTime));
 });
+
+test("historical signal prefixes are unchanged when later candles are appended", () => {
+  const candles = Array.from({ length: 3000 }, (_, i) => {
+    const openTime = T + i * INTERVAL;
+    const price = 100 + i * 0.01 + Math.sin(i / 7) * 0.08;
+    return {
+      openTime, closeTime: openTime + INTERVAL - 1,
+      open: price, high: price + 0.2, low: price - 0.2,
+      close: price + 0.05, volume: 10
+    };
+  });
+  const prefix = candles.slice(0, 2700);
+  const prefixResult = buildFuturesHistoricalSignals({ candlesBySymbol: { BTCUSDT: prefix } });
+  const fullResult = buildFuturesHistoricalSignals({ candlesBySymbol: { BTCUSDT: candles } });
+  const cutoff = prefix.at(-1).closeTime;
+  const laterFiltered = fullResult.signalsBySymbol.BTCUSDT
+    .filter((signal) => signal.signalCandleCloseTime <= cutoff);
+  assert.ok(prefixResult.signalsBySymbol.BTCUSDT.length > 0);
+  assert.deepEqual(laterFiltered, prefixResult.signalsBySymbol.BTCUSDT);
+});
