@@ -60,7 +60,26 @@ test("applies funding and liquidates virtual LONG using mark-price candle", () =
   const opened = processFuturesPaperSnapshot(state, [market()], [longSignal()], NOW);
   const settlementTime = NOW + 60 * 60 * 1000;
   const nextTime = NOW + 8 * 60 * 60 * 1000;
-  const nextMarket = market({ time: nextTime, markPrice: 100, markLow: 40, contractLow: 99.5 });
+  const nextMarket = market({ time: nextTime, markPrice: 100, markLow: 99, contractLow: 99.5 });
+  const history = Array.from({ length: (nextTime - NOW) / STEP }, (_, index) => {
+    const openTime = NOW + index * STEP;
+    const closeTime = openTime + STEP - 1;
+    const liquidationBar = index === (nextTime - NOW) / STEP - 1;
+    return {
+      symbol: "BTCUSDT", timeframe: "5m", openTime, closeTime,
+      open: 100, high: 101, low: 99.5, close: 100,
+      volume: 10, source: "BINANCE_USDM_FUTURES",
+      markOpen: 100, markHigh: 101, markLow: liquidationBar ? 40 : 99.5,
+      markClose: 100
+    };
+  });
+  nextMarket.candles = history.map(({ markOpen, markHigh, markLow, markClose, ...item }) => item);
+  nextMarket.markCandles = history.map((item) => ({
+    symbol: item.symbol, timeframe: item.timeframe,
+    openTime: item.openTime, closeTime: item.closeTime,
+    open: item.markOpen, high: item.markHigh, low: item.markLow,
+    close: item.markClose, source: "BINANCE_USDM_MARK_PRICE"
+  }));
   nextMarket.funding = [{
     symbol: "BTCUSDT", fundingTime: settlementTime,
     fundingRate: 0.0001, markPrice: 100, source: "BINANCE_USDM_FUTURES"
