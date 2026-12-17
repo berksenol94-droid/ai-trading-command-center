@@ -702,7 +702,7 @@ function App() {
         <button className="secondary-button" onClick={() => paperBackupInput.current?.click()}>Yedekten geri yükle</button>
         <input ref={paperBackupInput} type="file" accept="application/json,.json" onChange={importPaperBackup} hidden />
       </div>
-      {paperBackupMessage && <div className="paper-safety-note" role="status">{paperBackupMessage}</div>
+      {paperBackupMessage && <div className="paper-safety-note" role="status">{paperBackupMessage}</div>}
       <div className="paper-safety-note">Sunucu bağlantısı isteğe bağlıdır. Bağlanırken sunucuda kayıt varsa o yüklenir; kayıt yoksa mevcut yerel kayıt ilk kez aktarılır. Erişim anahtarı tarayıcı depolamasına yazılmaz.</div>
       <div className="paper-toolbar"><div><strong>{paperState.enabled ? "OTOMATİK PAPER AÇIK" : "OTOMATİK PAPER KAPALI"}</strong><small>Yalnızca sanal bakiye · 100 USDT başlangıç · en fazla 2 nakit karşılığı spot pozisyon</small></div><div className="paper-actions"><button className={paperState.enabled ? "secondary-button danger-button" : "primary-button"} onClick={togglePaper} disabled={!storageReady || Boolean(paperStorageError)}>{paperState.enabled ? "Otomatiği durdur" : "Paper otomatiği başlat"}</button><button className="secondary-button" onClick={resetPaper}>Sıfırla</button></div></div>
       {!storageReady && <div className="alert error-alert">Bu tarayıcıda kalıcı yerel depolama kullanılamıyor. Paper otomatik giriş güvenlik için kapalı.</div>}
