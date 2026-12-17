@@ -1,26 +1,24 @@
-# Architecture
+# System Architecture — Spot-Only Research Mode
 
-## Runtime topology
+## Components
 
-- React + TypeScript client for visualization and controls.
-- Node.js server for secrets, market-data aggregation and Gemini calls.
-- Binance public USDⓈ-M Futures REST market data for the primary execution venue.
-- Server-side CoinGecko aggregate market context, CoinMarketCap derivatives/liquidations and Crypto.com public order-book snapshots as separate secondary data sources.
-- Deterministic indicator, support/resistance and risk modules.
-- Paper-trading engine only.
+- React/Vite dashboard for public market monitoring and local paper ledger.
+- Node/Express API for server health, public Spot market snapshots and optional AI commentary.
+- Binance Spot public REST API for 5m, 15m, 1h, 4h, 1d candles and public order-book snapshots.
+- Deterministic indicator/scanner/risk modules shared by the dashboard and backtest.
+- Browser-local paper ledger; no exchange order execution.
+- Optional Cloudflare Worker for secondary public market context and optional AI commentary.
 
 ## Data flow
 
-1. Public exchange streams update normalized market snapshots.
-2. Candles are stored by symbol and timeframe.
-3. Indicators and market structure are calculated deterministically.
-4. Market intelligence is fetched server-side, normalized and labelled by provider/venue; provider failures are isolated and surfaced to the UI.
-5. The Gemini request may receive the selected asset's secondary market context, with explicit rules not to mislabel another exchange's book as Binance data.
-6. At closed-candle boundaries, a compact market snapshot may be sent to Gemini.
-7. Gemini returns schema-validated commentary and a proposed setup.
-8. Local validators reject proposals that violate data freshness, risk, sizing, reward/risk, or market constraints.
-9. The paper engine records simulated fills, fees, slippage and exits.
-10. The UI renders market intelligence, the current position and audit history.
+1. Dashboard requests closed Binance Spot candles for BTCUSDT, ETHUSDT, SOLUSDT and WIFUSDT.
+2. Invalid, incomplete or open candles are rejected.
+3. Indicators are calculated from closed candles only.
+4. Scanner produces LONG or WAIT by default; bearish conditions are WAIT in the spot strategy.
+5. Paper engine independently validates LONG-only, fresh data, stop/target geometry, risk budget, daily loss limit and available quote cash.
+6. The paper engine reserves quote cash plus entry fee; exit proceeds are returned net of fees.
+7. UI displays market structure, signal evidence, paper ledger and risk metrics.
+8. Optional AI commentary may explain public market evidence but cannot authorize a trade or override local checks.
 
 ## Timeframes
 
@@ -28,44 +26,38 @@
 - 1h: directional confirmation.
 - 15m: setup and retest context.
 - 5m: entry confirmation.
+- 1d: broader structure only.
 
-An open candle must not be treated as closed-candle confirmation.
+Open candles are never treated as closed confirmation.
 
-## AI boundaries
+## Historical validation
 
-Gemini must not calculate authoritative balances, position quantities, fills, realized PnL or risk limits. These are deterministic local calculations. The AI may explain evidence and propose a setup; the local engine is authoritative.
+- Browser test: 15-day warm-up and 30-day Spot out-of-sample period.
+- GitHub runner: 15-day warm-up and three sequential independent 30-day Spot out-of-sample folds.
+- Signals are computed at a closed 5m candle; entries are simulated no earlier than the next 5m open.
+- Duplicate candle times are removed and historical data coverage is measured. Coverage below 99.5% fails closed.
+- Historical spread/slippage are explicit proxies; historical order-book depth is not reconstructed.
+- Results must be compared with a buy-and-hold baseline and remain positive after costs across unseen periods before any strategy promotion.
 
-## Resilience
+## Optional providers
 
-- Reconnect with bounded exponential backoff and jitter.
-- Track last event time and mark data stale after configured thresholds.
+- Gemini: optional explanatory commentary; not required by the deterministic scanner.
+- CoinGecko Demo and CoinMarketCap: optional secondary market context; quotas/terms may apply.
+- Crypto.com order book: separate venue context only; never label it as Binance liquidity.
+- Legacy Binance Futures account adapter: read-only, optional and not used by the Spot strategy.
+
+## Resilience and safety
+
 - Use UTC internally; localize only for display.
-- Reject NaN, infinity, nonpositive prices, malformed candles and out-of-order events.
-- Persist paper-trade state transactionally.
-- On persistence failure, stop opening positions and expose a visible system fault.
-- Never silently replace missing exchange data with mock values.
+- Reject NaN, infinity, nonpositive prices, malformed candles and stale data.
+- Fail closed to WAIT when required market inputs are unavailable.
+- Paper automation starts OFF and browser-local state is not durable server-side.
+- No live order, cancellation, leverage, transfer or withdrawal capability is part of the strategy.
+- Never send credentials or private account data to AI providers.
 
-## Market-intelligence boundaries
+## Known limitations
 
-- CoinGecko is aggregate/global market context, not the Binance executable price.
-- CoinMarketCap OI/funding rows are treated as Binance-specific only when the returned exchange slug is `binance`; liquidation figures are aggregated per asset across tracked derivatives venues.
-- Crypto.com order-book snapshots belong to Crypto.com. They must never be described as Binance order-book depth.
-- These feeds are initially contextual and are not added to deterministic signal scores until historical availability, timestamps and out-of-sample predictive value have been validated. Current snapshots must never be injected into historical backtests.
-- Provider polling uses independent caches and missing sources do not fabricate values or stop unrelated providers.
-
-
-## Historical derivatives overlay
-
-- Browser-side backtest retrieves 2h public OI, taker buy/sell volume and global long/short account ratio for each tracked symbol, plus funding-rate history.
-- The test requires sufficient rows; it fails closed rather than running with missing derivatives history.
-- OI, global ratio and funding records are joined by their documented timestamps. Taker rows are considered available at period end, not their start timestamp.
-- The derivatives-aware evaluator is a veto/confirmation layer over the existing technical candidate. It checks taker-flow alignment and flags a side as crowded only when OI is building and funding plus global long/short ratio agree.
-- The baseline and overlay are backtested separately on the same price series and simulated execution assumptions.
-- Current CoinMarketCap rolling liquidation totals, CoinGecko aggregate data and Crypto.com order books cannot be retroactively used in the historical run. No actual liquidation-price heatmap is claimed.
-
-## Forward-only market telemetry
-
-- The browser polls a Binance USDⓈ-M top-20 depth snapshot alongside 5m/15m/1h/4h closed candles. It summarizes the best bid/ask spread and top-10 bid/ask notional imbalance; this REST snapshot is not a synchronized streaming order book.
-- Every five minutes, the browser stores a compact observation of Binance depth, CoinGecko 24h context, CoinMarketCap rolling liquidation totals and Crypto.com order-book imbalance in `localStorage`.
-- The log is capped at 2,016 samples (roughly seven days) and only records while the dashboard is open. It is a prospective paper-observation dataset, not a backfill and not server-side 24/7 monitoring.
-- These current-only observations are not passed into historical backtest candles. Their predictive value must be evaluated on later outcomes after enough samples have accumulated.
+- The localStorage paper ledger is single-browser only and stops collecting when the page is closed.
+- There is no 24/7 market collector, durable server database, synchronized event-level order book or historical depth backfill.
+- Exchange lot size, tick size and minimum-notional validation are not yet part of the simulated execution adapter.
+- Free-tier quotas and public API availability are not guaranteed.
