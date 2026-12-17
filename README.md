@@ -48,7 +48,7 @@ Private account credentials are not required for public Futures market data or p
 - Stop/target conflicts within one candle use conservative stop-first handling.
 - TP1 sells half and moves the remaining stop to entry; TP2 closes the remainder.
 - The browser must remain open for the 30-second market refresh loop. This is not a 24/7 service.
-- Paper ledger v2 uses a new localStorage key; previous Futures-era paper state is not imported.
+- Paper ledger v2 uses a new localStorage key; previous Spot-era paper state is not imported.
 
 ## Historical validation
 
@@ -99,7 +99,7 @@ Optional infrastructure checks:
 - PostgreSQL persistence is optional and disabled unless both `DATABASE_URL` and `PAPER_STORE_ACCESS_TOKEN` are configured on the server.
 - The paper API is protected by a same-origin login exchange and an eight-hour HttpOnly, SameSite=Strict cookie. The access token is never stored in browser localStorage.
 - `POST /api/paper/session` establishes the session; `GET /api/paper/state` reads the single-user paper ledger; `PUT /api/paper/state` saves a PAPER_ONLY snapshot and idempotently appends event records.
-- Authenticated Futures history endpoints: `/api/paper/futures/candles`, `/api/paper/futures/funding` and `/api/paper/futures/mark-prices`.
+- Authenticated Futures history endpoints: `/api/paper/futures/candles`, `/api/paper/futures/mark-candles`, `/api/paper/futures/funding` and `/api/paper/futures/mark-prices`.
 - The server creates dedicated `futures_market_candles`, `futures_mark_price_candles`, `futures_funding_rates` and `futures_mark_prices` tables. The opt-in in-process collector requires `FUTURES_MARKET_COLLECTOR_ENABLED=true` and `DATABASE_URL`; it stores closed Binance USDⓈ-M Futures 5m candles, funding settlements and mark-price snapshots for BTC/ETH/SOL/WIF. It runs only while the Node service is alive and never places orders.
 - `src/strategy/futuresRisk.js` provides isolated-margin sizing, configurable liquidation-price estimates and a daily-loss guard. Liquidation maintenance-margin assumptions are configurable estimates, not Binance tier-exact values.
 - The historical Futures backtest and walk-forward runner are implemented; interactive dashboard paper-account integration remains a separate step. The product still has no live order-placement path.
