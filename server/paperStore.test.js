@@ -55,6 +55,7 @@ test("paper event writes are idempotent and bounded", async () => {
 test("paper snapshot saves state and events in one transaction", async () => {
   const calls = [];
   const client = {
+    release() {},
     async query(sql) {
       calls.push(sql);
       if (sql.startsWith("INSERT INTO paper_state")) return { rows: [{ state: { mode: "PAPER_ONLY" }, updated_at: "now" }] };
@@ -231,6 +232,7 @@ test("market candle history query is bounded, ordered and normalized", async () 
 test("Futures market batch validates and atomically persists candles, funding and mark prices", async () => {
   const calls = [];
   const client = {
+    release() {},
     async query(sql, params) {
       calls.push({ sql, params });
       if (sql === "BEGIN" || sql === "COMMIT" || sql === "ROLLBACK") return { rowCount: 0, rows: [] };
