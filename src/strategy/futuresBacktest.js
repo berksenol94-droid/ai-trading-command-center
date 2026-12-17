@@ -297,8 +297,8 @@ export function runFuturesBacktest({
   }
 
   const lastTime = timeline[timeline.length - 1];
-  const lastMarks = Object.fromEntries(symbols.map(s => [s, byTime[s].get(lastTime)?.close]).filter(([,v]) => finite(v)));
-  for (const p of [...positions]) close(p, lastMarks[p.symbol] || p.entryPrice, "END_OF_TEST", lastTime);
+  const finalMarks = Object.fromEntries(symbols.map(s => [s, byTime[s].get(lastTime)?.close]).filter(([,v]) => finite(v)));
+  for (const p of [...positions]) close(p, finalMarks[p.symbol] || p.entryPrice, "END_OF_TEST", lastTime);
   const endBalance = free;
   if (equityCurve.length) equityCurve[equityCurve.length - 1].equity = round(endBalance, 4);
   const metrics = summarize(trades, settings.startingBalance, endBalance, maxDrawdownPct, totalFees, fundingNetPaid);
