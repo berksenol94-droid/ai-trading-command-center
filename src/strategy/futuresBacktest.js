@@ -212,10 +212,23 @@ export function runFuturesBacktest({
       const bar = currentBars[p.symbol];
       if (!bar) continue;
       const long = p.side === "LONG";
+      const mmr = settings.maintenanceMarginRate + settings.liquidationFeeRate;
+      const liquidationPrice = long
+        ? (p.entryPrice * p.qty - p.margin) / (p.qty * (1 - mmr))
+        : (p.margin + p.entryPrice * p.qty) / (p.qty * (1 + mmr));
+      const liquidationHit = finite(liquidationPrice) && liquidationPrice > 0 &&
+        (long ? bar.low <= liquidationPrice : bar.high >= liquidationPrice);
       const stopHit = long ? bar.low <= p.stop : bar.high >= p.stop;
       const targetHit = long ? bar.high >= p.target : bar.low <= p.target;
-      if (stopHit) close(p, long && bar.open < p.stop ? bar.open : !long && bar.open > p.stop ? bar.open : p.stop, "STOP_LOSS", time);
-      else if (targetHit) close(p, long && bar.open > p.target ? bar.open : !long && bar.open < p.target ? bar.open : p.target, "TAKE_PROFIT", time);
+      // Conservative intrabar ordering: liquidation first, then stop, then target.
+      if (liquidationHit) {
+        const gap = long ? bar.open < liquidationPrice : bar.open > liquidationPrice;
+        close(p, gap ? bar.open : liquidationPrice, "LIQUIDATION", time);
+      } else if (stopHit) {
+        close(p, long && bar.open < p.stop ? bar.open : !long && bar.open > p.stop ? bar.open : p.stop, "STOP_LOSS", time);
+      } else if (targetHit) {
+        close(p, long && bar.open > p.target ? bar.open : !long && bar.open < p.target ? bar.open : p.target, "TAKE_PROFIT", time);
+      }
     }
 
     const currentEquity = equity(marks);
