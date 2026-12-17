@@ -42,7 +42,10 @@ test("rejects incomplete, duplicate, and non-Spot history payloads", async () =>
     ...args, fetchImpl: fetchPayload({ ...envelope, source: "OTHER", candles: [base] })
   }), /failed validation/);
   await assert.rejects(() => loadStoredSpotCandles({
-    ...args, fetchImpl: fetchPayload({ ...envelope, candles: [base] })
+    ...args,
+    fromTime: base.openTime + 300_000,
+    toTime: base.openTime + 600_000,
+    fetchImpl: fetchPayload({ ...envelope, candles: [base] })
   }), /failed validation/);
 });
 
