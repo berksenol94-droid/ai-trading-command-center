@@ -52,3 +52,23 @@ test("disable drops pending writes and prevents new writes until enabled", async
   await tick();
   assert.deepEqual(writes, ["saved"]);
 });
+
+test("disable aborts an in-flight write and suppresses stale success", async () => {
+  let signal;
+  let release;
+  const success = [];
+  const queue = createLatestWriteQueue((_value, options) => {
+    signal = options.signal;
+    return new Promise((resolve) => { release = resolve; });
+  }, { onSuccess: () => success.push("saved") });
+
+  queue.enqueue("old");
+  await tick();
+  assert.ok(signal);
+  queue.disable();
+  assert.equal(signal.aborted, true);
+  release();
+  await tick();
+  await tick();
+  assert.deepEqual(success, []);
+});
