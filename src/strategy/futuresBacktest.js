@@ -73,7 +73,7 @@ function summarize(trades, start, end, peakDrawdown, fees, funding) {
  * eligible on the subsequent candle, preventing same-candle/lookahead fills.
  */
 export function runFuturesBacktest({
-  candlesBySymbol, markPriceCandlesBySymbol = null, signalsBySymbol = {}, fundingBySymbol = {},
+  candlesBySymbol, markPriceCandlesBySymbol = null, contractInfoBySymbol = null, signalsBySymbol = {}, fundingBySymbol = {},
   startTime = -Infinity, endTime = Infinity, settings: overrides = {}
 }) {
   const settings = { ...FUTURES_BACKTEST_DEFAULTS, ...overrides };
@@ -87,6 +87,9 @@ export function runFuturesBacktest({
   const symbols = Object.keys(candlesBySymbol || {});
   if (!symbols.length) throw new Error("No Futures historical candles supplied.");
   const bars = Object.fromEntries(symbols.map(s => [s, normalizeBars(candlesBySymbol[s])]));
+  if (contractInfoBySymbol && symbols.some(symbol => !contractInfoBySymbol[symbol])) {
+    throw new Error("Exchange contract filters are missing for one or more backtest symbols.");
+  }
   const markBars = markPriceCandlesBySymbol
     ? Object.fromEntries(symbols.map(s => [s, normalizeBars(markPriceCandlesBySymbol[s] || [])]))
     : null;
@@ -167,7 +170,13 @@ export function runFuturesBacktest({
     const slip = settings.slippageRate + settings.spreadRate / 2;
     const entry = bar.open * (side === "LONG" ? 1 + slip : 1 - slip);
     const plan = signal.tradePlan;
-    const stop = Number(plan.stop), target = Number(plan.target2);
+    const filters = contractInfoBySymbol?.[symbol];
+    const tickSize = Number(filters?.tickSize || 0);
+    const priceToTick = (value) => tickSize > 0
+      ? Number((Math.round(value / tickSize) * tickSize).toFixed(Math.max(0, String(tickSize).split(".")[1]?.length || 0)))
+      : value;
+    const stop = priceToTick(Number(plan.stop));
+    const target = priceToTick(Number(plan.target2));
     const valid = side === "LONG" ? stop > 0 && stop < entry && target > entry
       : stop > entry && target > 0 && target < entry;
     if (!valid) return;
@@ -179,9 +188,16 @@ export function runFuturesBacktest({
     const riskBudget = markEquity * settings.riskPerTrade;
     const riskQty = riskBudget / riskPerUnit;
     const marginQty = free * settings.leverage / entry;
-    const qty = Math.min(riskQty, marginQty);
+    const rawQty = Math.min(riskQty, marginQty);
+    const stepSize = Number(filters?.stepSize || 0);
+    const qtyDecimals = stepSize > 0 ? Math.max(0, String(stepSize).split(".")[1]?.length || 0) : 10;
+    const qty = stepSize > 0
+      ? Number((Math.floor(rawQty / stepSize + 1e-10) * stepSize).toFixed(qtyDecimals))
+      : rawQty;
     if (!(qty > 0) || !finite(qty)) return;
     const notional = qty * entry;
+    if (filters && (qty < Number(filters.minQty) || qty > Number(filters.maxQty) ||
+        notional < Number(filters.minNotional))) return;
     const margin = notional / settings.leverage;
     const entryFee = notional * settings.feeRate;
     if (margin + entryFee > free) return;
@@ -286,7 +302,7 @@ export function runFuturesBacktest({
     mode: "BINANCE_USDM_FUTURES_HISTORICAL_PAPER",
     marginMode: "ISOLATED",
     period: { start: timeline[0], end: lastTime, candles: timeline.length },
-    settings: { ...settings },
+    settings: { ...settings, exchangeFiltersApplied: Boolean(contractInfoBySymbol) },
     metrics,
     trades: trades.filter(t => t.status === "CLOSED"),
     equityCurve
