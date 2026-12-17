@@ -86,7 +86,7 @@ async function main() {
       start: new Date(window.testStart).toISOString(),
       end: new Date(window.testEnd).toISOString(),
       metrics: result.metrics,
-      benchmark: computeBuyAndHoldBenchmark({ candlesBySymbol, startTime: window.testStart, endTime: window.testEnd, startingBalance: 100 }),
+      benchmark: computeBuyAndHoldBenchmark({ candlesBySymbol, startTime: window.testStart, endTime: window.testEnd, startingBalance: 100, feeRate: 0.0004, spreadRate: 0.0002, slippageRate: 0.0002 }),
       period: result.period,
       trades: result.trades
     };
