@@ -1,0 +1,17 @@
+{
+  "id": "/",
+  "name": "AI Trading Command Center",
+  "short_name": "Trading Center",
+  "description": "AI destekli kripto piyasa analiz ve paper trading merkezi.",
+  "lang": "tr-TR",
+  "start_url": "/?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#08111d",
+  "theme_color": "#08111d",
+  "categories": ["finance", "productivity"],
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
