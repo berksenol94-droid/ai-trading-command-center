@@ -49,6 +49,7 @@ test("opens virtual isolated Futures LONG with risk sizing and liquidation estim
   assert.equal(next.positions[0].side, "LONG");
   assert.equal(next.positions[0].liquidationPrice > 0, true);
   assert.ok(next.positions[0].margin > 0);
+  assert.equal(next.positions[0].leverage, 5);
   assert.ok(next.balance < 100);
   assert.ok(getFuturesPaperMetrics(next).equity <= 100);
 });
