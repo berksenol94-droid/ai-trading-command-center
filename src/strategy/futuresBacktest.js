@@ -79,9 +79,17 @@ export function runFuturesBacktest({
   const settings = { ...FUTURES_BACKTEST_DEFAULTS, ...overrides };
   settings.maxLeverage = Math.min(5, Math.max(1, Number(settings.maxLeverage) || 5));
   settings.leverage = Math.min(settings.maxLeverage, Math.max(1, Number(settings.leverage) || 5));
-  if (!(settings.startingBalance > 0) || !(settings.riskPerTrade > 0) ||
-      !(settings.feeRate >= 0) || !(settings.slippageRate >= 0) ||
-      !(settings.spreadRate >= 0) || !(settings.dailyLossLimit > 0 && settings.dailyLossLimit <= 1)) {
+  if (!finite(settings.startingBalance) || !(settings.startingBalance > 0) ||
+      !finite(settings.riskPerTrade) || !(settings.riskPerTrade > 0 && settings.riskPerTrade <= 1) ||
+      !finite(settings.feeRate) || !(settings.feeRate >= 0) ||
+      !finite(settings.slippageRate) || !(settings.slippageRate >= 0) ||
+      !finite(settings.spreadRate) || !(settings.spreadRate >= 0) ||
+      !finite(settings.dailyLossLimit) || !(settings.dailyLossLimit > 0 && settings.dailyLossLimit <= 1) ||
+      !Number.isInteger(settings.maxOpenPositions) || settings.maxOpenPositions < 1 ||
+      !finite(settings.minNetRewardRisk) || !(settings.minNetRewardRisk > 0) ||
+      !finite(settings.maintenanceMarginRate) || settings.maintenanceMarginRate < 0 ||
+      !finite(settings.liquidationFeeRate) || settings.liquidationFeeRate < 0 ||
+      settings.maintenanceMarginRate + settings.liquidationFeeRate >= 1) {
     throw new Error("Futures backtest risk/fee settings are invalid.");
   }
   const symbols = Object.keys(candlesBySymbol || {});
