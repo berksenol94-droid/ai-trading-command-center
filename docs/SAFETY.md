@@ -21,6 +21,7 @@ Block new simulated positions when:
 - Daily loss limit has been reached.
 - Local persistence is unavailable.
 - Available quote cash cannot fund the full simulated position plus entry fee.
+- Binance Spot exchange filters are missing/invalid or normalized quantity violates step size, min/max quantity or minimum notional.
 - Portfolio exposure would exceed cash balance (maximum 1x).
 - The signal is not LONG.
 - Any required risk or market field is missing.
