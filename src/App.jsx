@@ -4,7 +4,6 @@ import { evaluateMarket } from "./strategy/scanner.js";
 import { analyzeDailyStructure } from "./strategy/dailyStructure.js";
 import { createPaperState, getPaperMetrics, processPaperSnapshot, closePaperPosition } from "./strategy/paperTrading.js";
 import { runBacktest as runHistoricalBacktest, DAY_MS } from "./strategy/backtest.js";
-import { evaluateMarketWithDerivatives, DERIVATIVE_PERIOD_MS } from "./strategy/derivativesIntelligence.js";
 
 const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"];
 const BACKTEST_SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
@@ -54,67 +53,6 @@ async function fetchBinanceDepthSnapshot(symbol) {
     lastUpdateId: Number(payload.lastUpdateId),
     observedAt: Date.now()
   };
-}
-
-async function fetchBinanceHistory(path, symbol, startTime, endTime, period, limit) {
-  const url = new URL("https://fapi.binance.com" + path);
-  url.searchParams.set("symbol", symbol);
-  url.searchParams.set("startTime", String(startTime));
-  url.searchParams.set("endTime", String(endTime));
-  url.searchParams.set("limit", String(limit));
-  if (period) url.searchParams.set("period", period);
-  const response = await fetch(url);
-  if (!response.ok) throw new Error("Binance türev verisi " + path + " " + symbol + " HTTP " + response.status);
-  const payload = await response.json();
-  if (!Array.isArray(payload)) throw new Error(path + " " + symbol + " için beklenmeyen veri formatı.");
-  return payload;
-}
-
-async function fetchHistoricalDerivatives(symbol, startTime, endTime) {
-  const [openInterestRows, takerRows, ratioRows, fundingRows] = await Promise.all([
-    fetchBinanceHistory("/futures/data/openInterestHist", symbol, startTime, endTime, "2h", 500),
-    fetchBinanceHistory("/futures/data/takerlongshortRatio", symbol, startTime, endTime, "2h", 500),
-    fetchBinanceHistory("/futures/data/globalLongShortAccountRatio", symbol, startTime, endTime, "2h", 500),
-    fetchBinanceHistory("/fapi/v1/fundingRate", symbol, startTime, endTime, null, 1000)
-  ]);
-  const toNumber = (value) => {
-    const n = Number(value);
-    return Number.isFinite(n) ? n : null;
-  };
-  const openInterest = openInterestRows.map((row) => ({
-    timestamp: Number(row.timestamp),
-    sumOpenInterest: toNumber(row.sumOpenInterest),
-    sumOpenInterestValue: toNumber(row.sumOpenInterestValue)
-  })).filter((row) => Number.isFinite(row.timestamp) && row.sumOpenInterestValue > 0)
-    .sort((a, b) => a.timestamp - b.timestamp);
-  const takerFlow = takerRows.map((row) => ({
-    timestamp: Number(row.timestamp),
-    availableAt: Number(row.timestamp) + DERIVATIVE_PERIOD_MS,
-    buySellRatio: toNumber(row.buySellRatio),
-    buyVol: toNumber(row.buyVol),
-    sellVol: toNumber(row.sellVol)
-  })).filter((row) => Number.isFinite(row.availableAt) && row.buySellRatio > 0)
-    .sort((a, b) => a.availableAt - b.availableAt);
-  const globalLongShort = ratioRows.map((row) => ({
-    timestamp: Number(row.timestamp),
-    longShortRatio: toNumber(row.longShortRatio),
-    longAccount: toNumber(row.longAccount),
-    shortAccount: toNumber(row.shortAccount)
-  })).filter((row) => Number.isFinite(row.timestamp) && row.longShortRatio > 0)
-    .sort((a, b) => a.timestamp - b.timestamp);
-  const funding = fundingRows.map((row) => ({
-    fundingTime: Number(row.fundingTime),
-    fundingRate: toNumber(row.fundingRate),
-    markPrice: toNumber(row.markPrice)
-  })).filter((row) => Number.isFinite(row.fundingTime) && Number.isFinite(row.fundingRate))
-    .sort((a, b) => a.fundingTime - b.fundingTime);
-
-  if (openInterest.length < 200 || takerFlow.length < 200 || globalLongShort.length < 200 || funding.length < 10) {
-    throw new Error(symbol + " türev verisi yetersiz. OI " + openInterest.length +
-      ", taker " + takerFlow.length + ", long/short " + globalLongShort.length +
-      ", funding " + funding.length + ". Testi eksik veriyle çalıştırmayacağım.");
-  }
-  return { openInterest, takerFlow, globalLongShort, funding };
 }
 
 async function fetchHistoricalCandles(symbol, startTime, endTime) {
@@ -472,9 +410,9 @@ function App() {
   return <main className="app-shell">
     <header className="topbar"><div className="brand"><div className="brand-mark">A</div><div><div className="brand-name">TRADING COMMAND CENTER</div><div className="brand-subtitle">AI destekli piyasa analizi</div></div></div><div className="top-status"><span className="status-pill"><i className="pulse-dot" /> PUBLIC MARKET DATA</span><span className="status-pill paper-pill">PAPER MODE · LIVE OFF</span></div></header>
     <section className="hero"><div><div className="eyebrow">MARKET OVERVIEW / SPOT</div><h1>Piyasa Komuta Merkezi</h1><p>Kapanmış mumlardan oluşan public piyasa verisini izle, teknik görünümü incele ve Gemini’den bağımsız piyasa yorumu al.</p></div><div className="hero-actions"><div className="updated">Son veri alımı <strong>{updatedAt}</strong></div><button className="secondary-button" onClick={() => loadMarket(true)} disabled={refreshing}>{refreshing ? "Yenileniyor…" : "↻ Veriyi yenile"}</button></div></section>
-    <section className="safety-strip"><div className="safety-icon">✓</div><div><strong>Güvenli test modu</strong><span>Piyasa analizi public verilerle çalışır. İsteğe bağlı hesap paneli yalnızca Binance Futures bakiyesi ve açık pozisyonları salt okunur görüntüler. Uygulama gerçek emir, para transferi veya çekim yapmaz; paper işlemleri yalnızca sanal bakiyede çalışır.</span></div></section>
+    <section className="safety-strip"><div className="safety-icon">✓</div><div><strong>Güvenli test modu</strong><span>Piyasa analizi public verilerle çalışır. İsteğe bağlı eski Futures hesap paneli salt okunurdur; spot stratejinin parçası değildir. Uygulama gerçek emir, para transferi veya çekim yapmaz; paper işlemleri yalnızca sanal bakiyede çalışır.</span></div></section>
     <section className="panel account-panel">
-      <div className="section-heading"><div><div className="eyebrow">BINANCE USDⓈ-M / PRIVATE READ-ONLY</div><h2>Gerçek hesap görünümü</h2></div><span className="status-pill paper-pill">EMİR GÖNDERME KAPALI</span></div>
+      <div className="section-heading"><div><div className="eyebrow">LEGACY FUTURES / PRIVATE READ-ONLY</div><h2>Eski Futures hesap görünümü (salt okunur)</h2></div><span className="status-pill paper-pill">EMİR GÖNDERME KAPALI</span></div>
       {!health?.binanceReadOnlyAccountConfigured ? <div className="notice">Binance hesap bağlantısı sunucu ortamında henüz yapılandırılmadı. API Key, Secret ve uygulama erişim anahtarı sunucunun gizli değişkenlerine eklenmeli.</div> : null}
       {!accountData ? <div className="account-login">
         <p>Bu oturum anahtarı yalnızca bu panelin 15 dakikalık güvenli oturumunu açar. Binance API Secret'ını buraya yazma.</p>
