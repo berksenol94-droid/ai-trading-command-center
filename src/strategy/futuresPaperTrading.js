@@ -272,7 +272,7 @@ function openPosition(state, market, signal, now) {
   state.positions.push({
     id, tradeId: id, symbol: market.symbol, side: signal.decision,
     entry: entryFill, initialQty: quantity, remainingQty: quantity,
-    margin, liquidationPrice, stop: plan.stop, target1: plan.target1, target2: plan.target2,
+    margin, leverage, liquidationPrice, stop: plan.stop, target1: plan.target1, target2: plan.target2,
     target1Done: false, lastMarkPrice: entryPrice,
     lastMarkCandleTime: lastMarkCandle?.closeTime ?? 0,
     lastFundingTime: now, fundingPaid: 0, netPnl: -entryFee
