@@ -73,7 +73,7 @@ function summarize(trades, start, end, peakDrawdown, fees, funding) {
  * eligible on the subsequent candle, preventing same-candle/lookahead fills.
  */
 export function runFuturesBacktest({
-  candlesBySymbol, signalsBySymbol = {}, fundingBySymbol = {},
+  candlesBySymbol, markPriceCandlesBySymbol = null, signalsBySymbol = {}, fundingBySymbol = {},
   startTime = -Infinity, endTime = Infinity, settings: overrides = {}
 }) {
   const settings = { ...FUTURES_BACKTEST_DEFAULTS, ...overrides };
@@ -87,6 +87,24 @@ export function runFuturesBacktest({
   const symbols = Object.keys(candlesBySymbol || {});
   if (!symbols.length) throw new Error("No Futures historical candles supplied.");
   const bars = Object.fromEntries(symbols.map(s => [s, normalizeBars(candlesBySymbol[s])]));
+  const markBars = markPriceCandlesBySymbol
+    ? Object.fromEntries(symbols.map(s => [s, normalizeBars(markPriceCandlesBySymbol[s] || [])]))
+    : null;
+  if (markBars) {
+    for (const symbol of symbols) {
+      const available = new Set(markBars[symbol].map(bar => bar.closeTime));
+      if (bars[symbol].some(bar => !available.has(bar.closeTime))) {
+        throw new Error(symbol + " mark-price candles do not cover every contract candle.");
+      }
+    }
+  }
+  const previousCloseBySymbol = Object.fromEntries(symbols.map(symbol => {
+    const ordered = bars[symbol];
+    return [symbol, new Map(ordered.map((bar, index) => [bar.closeTime, index > 0 ? ordered[index - 1].closeTime : null]))];
+  }));
+  const markBarsByTime = markBars
+    ? Object.fromEntries(symbols.map(s => [s, new Map(markBars[s].map(b => [b.closeTime, b]))]))
+    : null;
   const signalMaps = Object.fromEntries(symbols.map(s => {
     const map = new Map();
     for (const signal of signalsBySymbol[s] || []) {
@@ -199,7 +217,8 @@ export function runFuturesBacktest({
       for (const symbol of symbols) {
         const bar = currentBars[symbol];
         if (!bar) continue;
-        const previousClose = timeline[i - 1];
+        const previousClose = previousCloseBySymbol[symbol].get(bar.closeTime);
+        if (!finite(previousClose)) continue;
         const signal = signalMaps[symbol].get(previousClose);
         if (!signal || previousClose <= lastSignalTime[symbol]) continue;
         lastSignalTime[symbol] = previousClose;
@@ -226,18 +245,20 @@ export function runFuturesBacktest({
       const bar = currentBars[p.symbol];
       if (!bar) continue;
       const long = p.side === "LONG";
+      const markBar = markBarsByTime ? markBarsByTime[p.symbol].get(time) : bar;
       const mmr = settings.maintenanceMarginRate + settings.liquidationFeeRate;
       const liquidationPrice = long
         ? (p.entryPrice * p.qty - p.margin) / (p.qty * (1 - mmr))
         : (p.margin + p.entryPrice * p.qty) / (p.qty * (1 + mmr));
       const liquidationHit = finite(liquidationPrice) && liquidationPrice > 0 &&
-        (long ? bar.low <= liquidationPrice : bar.high >= liquidationPrice);
+        (long ? markBar.low <= liquidationPrice : markBar.high >= liquidationPrice);
       const stopHit = long ? bar.low <= p.stop : bar.high >= p.stop;
       const targetHit = long ? bar.high >= p.target : bar.low <= p.target;
+      // Liquidation uses mark-price OHLC when supplied; stop/target use contract OHLC.
       // Conservative intrabar ordering: liquidation first, then stop, then target.
       if (liquidationHit) {
-        const gap = long ? bar.open < liquidationPrice : bar.open > liquidationPrice;
-        close(p, gap ? bar.open : liquidationPrice, "LIQUIDATION", time);
+        const gap = long ? markBar.open < liquidationPrice : markBar.open > liquidationPrice;
+        close(p, gap ? markBar.open : liquidationPrice, "LIQUIDATION", time);
       } else if (stopHit) {
         close(p, long && bar.open < p.stop ? bar.open : !long && bar.open > p.stop ? bar.open : p.stop, "STOP_LOSS", time);
       } else if (targetHit) {
