@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { getMarketSnapshot } from "./market.js";
 import { requestMarketCommentary } from "./ai.js";
 import { loadMarketIntelligence } from "../worker/marketIntelligence.js";
-import { getBinanceReadOnlyAccount, hasValidAccountAccessToken, createAccountSession, isValidAccountSession, getAccountSessionCookie } from "./binanceAccount.js";
+import { getBinanceReadOnlyAccount, hasValidAccountAccessToken, createAccountSession, isValidAccountSession, getAccountSessionCookie } from "./binanceAccount.js";\nimport { getConfiguredPaperStore, createPaperSession, isValidPaperSession, getPaperSessionCookie } from "./paperStore.js";
 
 const app = express();
 const port = Number(process.env.PORT) || 3000;
@@ -33,7 +33,7 @@ app.get("/api/health", (_req, res) => {
   res.status(200).json({
     status: "ok",
     mode: "ANALYSIS_ONLY",
-    geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+    geminiConfigured: Boolean(process.env.GEMINI_API_KEY),\n    paperPersistenceConfigured: Boolean(process.env.DATABASE_URL && process.env.PAPER_STORE_ACCESS_TOKEN),
     binanceReadOnlyAccountConfigured: Boolean(process.env.BINANCE_API_KEY && process.env.BINANCE_API_SECRET && process.env.BINANCE_ACCOUNT_ACCESS_TOKEN),
     marketProviders: {
       coingeckoConfigured: Boolean(process.env.COINGECKO_DEMO_API_KEY),
@@ -120,6 +120,79 @@ app.get("/api/account/binance", async (req, res) => {
       error: "BINANCE_ACCOUNT_UNAVAILABLE",
       message: error.message || "Unable to retrieve Binance account data."
     });
+  }
+});
+
+
+const paperLoginAttempts = new Map();
+function isSameOriginPaperRequest(req) {
+  const origin = req.get("origin");
+  const host = req.get("host");
+  if (!origin || !host) return false;
+  try {
+    const parsed = new URL(origin);
+    return parsed.host.toLowerCase() === host.toLowerCase() &&
+      (process.env.NODE_ENV !== "production" || parsed.protocol === "https:");
+  } catch { return false; }
+}
+function isPaperSessionValid(req) {
+  const secret = process.env.PAPER_STORE_ACCESS_TOKEN;
+  const cookie = getPaperSessionCookie(req.headers.cookie, process.env.NODE_ENV === "production");
+  return Boolean(secret && isValidPaperSession(cookie, secret));
+}
+app.post("/api/paper/session", (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (!isSameOriginPaperRequest(req)) return res.status(403).json({ error: "ORIGIN_NOT_ALLOWED" });
+  const key = req.ip || "unknown";
+  const now = Date.now();
+  const recent = (paperLoginAttempts.get(key) || []).filter((time) => now - time < 60000);
+  if (recent.length >= 5) return res.status(429).json({ error: "RATE_LIMITED" });
+  recent.push(now); paperLoginAttempts.set(key, recent);
+  const expected = process.env.PAPER_STORE_ACCESS_TOKEN || "";
+  const provided = typeof req.body?.accessToken === "string" ? req.body.accessToken : "";
+  if (!hasValidAccountAccessToken(provided, expected)) return res.status(401).json({ error: "UNAUTHORIZED" });
+  const session = createPaperSession(expected);
+  const name = process.env.NODE_ENV === "production" ? "__Secure-paper_session" : "paper_session";
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  res.set("Set-Cookie", name + "=" + encodeURIComponent(session.value) + "; HttpOnly; SameSite=Strict; Path=/api/paper; Max-Age=" + session.maxAge + secure);
+  return res.status(200).json({ authenticated: true, expiresIn: session.maxAge });
+});
+app.delete("/api/paper/session", (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (!isSameOriginPaperRequest(req)) return res.status(403).json({ error: "ORIGIN_NOT_ALLOWED" });
+  const name = process.env.NODE_ENV === "production" ? "__Secure-paper_session" : "paper_session";
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  res.set("Set-Cookie", name + "=; HttpOnly; SameSite=Strict; Path=/api/paper; Max-Age=0" + secure);
+  return res.status(200).json({ authenticated: false });
+});
+app.get("/api/paper/state", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (!isPaperSessionValid(req)) return res.status(401).json({ error: "UNAUTHORIZED" });
+  try {
+    const store = await getConfiguredPaperStore();
+    if (!store) return res.status(503).json({ error: "PAPER_STORAGE_NOT_CONFIGURED" });
+    const record = await store.getState();
+    return res.json({ state: record?.state || null, updatedAt: record?.updated_at || null });
+  } catch (error) {
+    return res.status(503).json({ error: "PAPER_STORAGE_UNAVAILABLE", message: error.message || "Paper storage unavailable." });
+  }
+});
+app.put("/api/paper/state", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (!isSameOriginPaperRequest(req)) return res.status(403).json({ error: "ORIGIN_NOT_ALLOWED" });
+  if (!isPaperSessionValid(req)) return res.status(401).json({ error: "UNAUTHORIZED" });
+  try {
+    const store = await getConfiguredPaperStore();
+    if (!store) return res.status(503).json({ error: "PAPER_STORAGE_NOT_CONFIGURED" });
+    const state = req.body?.state;
+    if (!state || state.mode !== "PAPER_ONLY" || !Array.isArray(state.positions) || !Array.isArray(state.trades) || !Array.isArray(state.events)) {
+      return res.status(400).json({ error: "INVALID_PAPER_STATE" });
+    }
+    const saved = await store.saveState(state);
+    await store.appendEvents(state.events);
+    return res.json({ saved: true, updatedAt: saved?.updated_at || null });
+  } catch (error) {
+    return res.status(503).json({ error: "PAPER_STORAGE_UNAVAILABLE", message: error.message || "Paper storage unavailable." });
   }
 });
 
