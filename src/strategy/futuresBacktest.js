@@ -1,4 +1,5 @@
 import { runBacktest } from "./backtest.js";
+import { evaluateMarket } from "./scanner.js";
 import { FUTURES_SYMBOLS } from "../../server/futuresMarket.js";
 
 const finite = (value) => typeof value === "number" && Number.isFinite(value);
@@ -79,7 +80,7 @@ export function runFuturesPaperBacktest({
     derivativesBySymbol,
     startTime,
     endTime,
-    ...(evaluator ? { evaluator } : {}),
+    evaluator: evaluator || ((market) => evaluateMarket(market, { allowShort })),
     settings: {
       ...settings,
       marketType: "FUTURES",
