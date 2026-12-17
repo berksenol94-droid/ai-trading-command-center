@@ -16,15 +16,17 @@ test("paper mode starts paused with 100 USDT and no positions", () => {
   assert.equal(state.balance, 100);
   assert.equal(state.positions.length, 0);
 });
-test("auto paper entry sizes risk at 0.5% and uses the safer default 3x portfolio ceiling", () => {
+test("auto paper entry sizes risk at 0.5% and stays within a cash-funded 1x spot ceiling", () => {
   const now = Date.now();
   const state = createPaperState({ startingBalance:100 });
   state.enabled = true;
   const next = processPaperSnapshot(state, [market("BTCUSDT",100,now)], [signal()], now);
   assert.equal(next.positions.length, 1);
   assert.ok(next.positions[0].initialQty * Math.abs(100-next.positions[0].stop) <= 0.501);
-  assert.ok(next.positions[0].initialQty * 100 <= 300);
-  assert.equal(next.settings.maxLeverage, 3);
+  assert.ok(next.positions[0].initialQty * 100 <= 100);
+  assert.equal(next.settings.maxLeverage, 1);
+  assert.equal(next.settings.allowShort, false);
+  assert.ok(next.balance < 100 - next.trades[0].entryFee);
   assert.equal(next.settings.maxOpenPositions, 2);
 });
 test("duplicate candle does not open duplicate position", () => {
@@ -69,9 +71,9 @@ test("WAIT signals never open positions", () => {
   assert.equal(next.positions.length,0);
 });
 
-test("portfolio exposure cannot exceed the configured global leverage cap", () => {
+test("spot portfolio exposure cannot exceed available cash", () => {
   const now=Date.now();
-  const state=createPaperState({ startingBalance:100, riskPerTrade:0.5, maxLeverage:3 });
+  const state=createPaperState({ startingBalance:100, riskPerTrade:0.5, maxLeverage:1 });
   state.enabled=true;
   const next=processPaperSnapshot(
     state,
@@ -80,7 +82,8 @@ test("portfolio exposure cannot exceed the configured global leverage cap", () =
     now
   );
   const exposure=next.positions.reduce((sum,p)=>sum+p.remainingQty*p.entry,0);
-  assert.ok(exposure <= 300.01);
+  assert.ok(exposure <= 100.01);
+  assert.ok(next.balance >= -0.000001);
 });
 
 test("only the two strongest fresh opportunities are opened", () => {
@@ -98,7 +101,7 @@ test("only the two strongest fresh opportunities are opened", () => {
   assert.deepEqual(next.positions.map((position) => position.symbol).sort(), ["ETHUSDT", "SOLUSDT"]);
 });
 
-test("completed stop is logged for immediate rescan but cannot re-enter on the same candle", () => {
+test("spot paper mode blocks SHORT re-entry after a completed stop", () => {
   const now = Date.now();
   const state = createPaperState();
   state.enabled = true;
@@ -109,8 +112,7 @@ test("completed stop is logged for immediate rescan but cannot re-enter on the s
   assert.ok(stopped.events.some((event) => event.type === "RESCAN" && event.symbol === "BTCUSDT"));
   const nextCandle = { open: 99, high: 99.5, low: 98.8, close: 99.2, closeTime: now + 600000 };
   const rescanned = processPaperSnapshot(stopped, [{ symbol: "BTCUSDT", price: 99.2, candles: [nextCandle] }], [signal("BTCUSDT", "SHORT", 99.2)], now + 600001);
-  assert.equal(rescanned.positions.length, 1);
-  assert.equal(rescanned.positions[0].side, "SHORT");
+  assert.equal(rescanned.positions.length, 0);
 });
 
 test("invalid TP1/TP2 ordering is rejected", () => {
@@ -171,7 +173,7 @@ test("entry and exit fees plus slippage are reflected exactly once in closed tra
     const position = opened.positions[0];
     const trade = opened.trades[0];
     const entryFee = position.entry * position.initialQty * opened.settings.feeRate;
-    assert.ok(Math.abs(opened.balance - (100 - entryFee)) < 1e-8);
+    assert.ok(Math.abs(opened.balance - (100 - position.entry * position.initialQty - entryFee)) < 1e-8);
     const exitMarketPrice = side === "LONG" ? 101 : 99;
     const exitFill = side === "LONG"
       ? exitMarketPrice * (1 - opened.settings.slippageRate)
@@ -250,4 +252,30 @@ test("WIFUSDT scanner candidates can open fee-aware paper positions", () => {
   const stopped = closePaperPosition(opened, "WIFUSDT", opened.positions[0].stop, "STOP_LOSS");
   assert.equal(stopped.positions.length, 0);
   assert.ok(-stopped.trades[0].netPnl <= opened.trades[0].riskBudget + 1e-6);
+});
+
+
+test("spot paper accounting reserves quote cash and returns sale proceeds on close", () => {
+  const now = Date.now();
+  const state = createPaperState({ startingBalance: 100 });
+  state.enabled = true;
+  const opened = processPaperSnapshot(state, [market("BTCUSDT", 100, now)], [signal()], now);
+  const position = opened.positions[0];
+  const entryNotional = position.entry * position.initialQty;
+  assert.ok(opened.balance < 100);
+  assert.ok(Math.abs(opened.balance - (100 - entryNotional - opened.trades[0].entryFee)) < 1e-6);
+  assert.ok(Math.abs(getPaperMetrics(opened).equity - (100 - opened.trades[0].entryFee - position.lastPrice * position.remainingQty * opened.settings.feeRate)) < 1e-4);
+  const closed = closePaperPosition(opened, "BTCUSDT", 101);
+  assert.equal(closed.positions.length, 0);
+  assert.ok(closed.balance > opened.balance);
+  assert.ok(Math.abs(closed.balance - (100 + closed.trades[0].netPnl)) < 1e-5);
+});
+
+test("spot paper mode rejects SHORT signals even if supplied by a caller", () => {
+  const now = Date.now();
+  const state = createPaperState();
+  state.enabled = true;
+  const next = processPaperSnapshot(state, [market("BTCUSDT", 100, now)], [signal("BTCUSDT", "SHORT")], now);
+  assert.equal(next.positions.length, 0);
+  assert.equal(next.trades.length, 0);
 });
