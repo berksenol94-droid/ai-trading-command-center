@@ -1,10 +1,10 @@
 # AI Trading Command Center
 
-Futures paper-simulation research dashboard in active development. The existing dashboard still contains legacy Spot-only flows; see `docs/FUTURES_PAPER_MODE.md` for the current product direction and integration status.
+Futures paper-simulation research dashboard in active development. The dashboard now includes a separate Binance USDⓈ-M Futures paper desk alongside legacy Spot research panels; see `docs/FUTURES_PAPER_MODE.md` for scope and validation status.
 
 ## Active development direction
 
-The current target is Binance USDⓈ-M Futures paper simulation with LONG/SHORT, isolated margin and a default 5x leverage cap. No real order execution is allowed. The isolated Futures simulator is being developed separately from the legacy Spot ledger and is not yet connected to the dashboard. Do not treat the current UI as Futures-ready until the integration and end-to-end validation gates in `docs/FUTURES_PAPER_MODE.md` are complete.
+The current target is Binance USDⓈ-M Futures paper simulation with LONG/SHORT, isolated margin and a default 5x leverage cap. No real order execution is allowed. The Futures paper desk uses a separate ledger and public USDⓈ-M market endpoints. It supports user-triggered virtual LONG/SHORT entries, mark-price updates and simulated exits. Automated strategy signals and historical Futures backtesting are not yet connected. Do not treat the app as production-validated until the end-to-end validation gates in `docs/FUTURES_PAPER_MODE.md` are complete.
 
 ## Legacy Spot operating model (not the active target)
 
