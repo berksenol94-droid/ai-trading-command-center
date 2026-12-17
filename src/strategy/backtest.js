@@ -354,12 +354,27 @@ export function runBacktest({
 
     const usedNotional = positions.reduce((sum, position) => sum + position.remainingQty * (lastMarks[position.symbol] || position.entry), 0);
     const fixedLeverageMode = settings.positionSizingMode === "FIXED_PER_POSITION_LEVERAGE";
+    const positionLeverage = futuresMode
+      ? (settings.targetLeverage ?? settings.maxLeverage)
+      : 1;
+    const usedInitialMargin = futuresMode
+      ? positions.reduce((sum, position) => {
+        const mark = lastMarks[position.symbol] || position.entry;
+        const leverage = position.leverage || positionLeverage;
+        return sum + (position.remainingQty * mark) / leverage;
+      }, 0)
+      : 0;
     // In fixed-leverage comparison mode, each position targets equity × targetLeverage.
     // The cap is applied per position; up to maxOpenPositions may be open concurrently.
     const portfolioExposureCap = equity * settings.maxLeverage * (fixedLeverageMode ? settings.maxOpenPositions : 1);
     const availableNotional = spotMode
       ? Math.max(0, Math.min(equity - usedNotional, balance))
-      : Math.max(0, portfolioExposureCap - usedNotional);
+      : futuresMode
+        ? Math.max(0, Math.min(
+          portfolioExposureCap - usedNotional,
+          Math.max(0, equity - usedInitialMargin) * positionLeverage
+        ))
+        : Math.max(0, portfolioExposureCap - usedNotional);
     const riskQty = riskBudget / riskPerUnit;
     const desiredNotional = fixedLeverageMode
       ? equity * settings.targetLeverage
@@ -369,10 +384,10 @@ export function runBacktest({
     const notional = entryFill * qty;
     const entryFee = notional * settings.feeRate;
     if (notional > equity * settings.maxLeverage + 1e-8 || (spotMode ? notional + entryFee > balance : entryFee >= balance)) return;
-    const positionLeverage = futuresMode
-      ? (settings.targetLeverage ?? settings.maxLeverage)
+    const actualPositionLeverage = futuresMode
+      ? positionLeverage
       : Math.max(1, notional / equity);
-    const initialMargin = notional / positionLeverage;
+    const initialMargin = notional / actualPositionLeverage;
     const liquidationPrice = futuresMode ? estimateIsolatedLiquidationPrice({
       side: signal.decision,
       entryPrice: entryFill,
@@ -391,7 +406,7 @@ export function runBacktest({
     const trade = {
       id, symbol, side: signal.decision, status: "OPEN",
       openedAt: now, entryPrice: round(entryFill, 8), initialQty: round(qty, 10),
-      notional: round(notional, 4), leverage: round(positionLeverage, 3),
+      notional: round(notional, 4), leverage: round(actualPositionLeverage, 3),
       initialMargin: round(initialMargin, 6),
       liquidationPrice: liquidationPrice === null ? null : round(liquidationPrice, 8),
       stop: round(plan.stop, 8), target1: round(plan.target1, 8), target2: round(plan.target2, 8),
@@ -416,7 +431,7 @@ export function runBacktest({
       id, tradeId: id, symbol, side: signal.decision, entry: entryFill,
       initialQty: qty, remainingQty: qty, stop: plan.stop, target1: plan.target1,
       target2: plan.target2, target1Done: false, netPnl: -entryFee,
-      liquidationPrice, initialMargin,
+      liquidationPrice, initialMargin, leverage: actualPositionLeverage,
       openedAt: now, lastFundingTime: now, fundingPaid: 0
     });
   }
