@@ -31,7 +31,7 @@ test("loads persisted Spot candles into runBacktest-compatible symbol map", asyn
 test("rejects incomplete, duplicate, and non-Spot history payloads", async () => {
   const fetchPayload = (payload) => async () => ({ ok: true, json: async () => payload });
   const envelope = { symbol: "BTCUSDT", timeframe: "5m", source: "BINANCE_SPOT" };
-  const args = { symbols: ["BTCUSDT"], fromTime: 1, toTime: 2 };
+  const args = { symbols: ["BTCUSDT"], fromTime: base.openTime, toTime: base.openTime + 300_000 };
   await assert.rejects(() => loadStoredSpotCandles({
     ...args, fetchImpl: fetchPayload({ ...envelope, candles: [{ ...base, closeTime: base.openTime + 10 }] })
   }), /failed validation/);
