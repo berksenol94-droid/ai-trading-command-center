@@ -112,42 +112,47 @@ function exitPosition(state, position, price, reason, candleTime) {
   state.positions = state.positions.filter((item) => item.id !== position.id);
   state.lastExitBySymbol = { ...(state.lastExitBySymbol || {}), [position.symbol]: candleTime };
   recordEvent(state, "EXIT", position.symbol + " " + reason, { symbol: position.symbol, price: round(adversePrice, 8), netPnl: round(net, 6), candleTime });
-  recordEvent(state, "RESCAN", position.symbol + " işlemi tamamlandı; yeni LONG/SHORT giriş bölgesi aranıyor.", { symbol: position.symbol, previousSide: position.side, exitReason: reason, referencePrice: round(adversePrice, 8), candleTime });
+  recordEvent(state, "RESCAN", position.symbol + " işlemi tamamlandı; yeni Spot LONG giriş bölgesi aranıyor.", { symbol: position.symbol, previousSide: position.side, exitReason: reason, referencePrice: round(adversePrice, 8), candleTime });
 }
 
 function updateOpenPosition(state, position, market) {
-  const candle = getLastCandle(market);
-  if (!candle || !Number.isFinite(candle.closeTime) || candle.closeTime <= position.lastCandleTime) return;
-  position.lastCandleTime = candle.closeTime;
-  position.lastPrice = candle.close;
-  const long = position.side === "LONG";
-  const stopHit = long ? candle.low <= position.stop : candle.high >= position.stop;
-  const target1Hit = !position.target1Done && (long ? candle.high >= position.target1 : candle.low <= position.target1);
-  const target2Hit = long ? candle.high >= position.target2 : candle.low <= position.target2;
-
-  // Conservative candle rule: if stop and any target are touched in one candle, assume stop first.
-  if (stopHit) {
-    exitPosition(state, position, position.stop, position.target1Done ? "BREAKEVEN_OR_TRAILING_STOP" : "STOP_LOSS", candle.closeTime);
-    return;
-  }
-  if (target2Hit) {
+  // Process every unseen closed candle in chronological order. Looking only at the
+  // latest candle can skip stop/target events when refreshes are delayed.
+  const candles = (market?.candles || [])
+    .filter((candle) => Number.isFinite(candle?.closeTime) && candle.closeTime > position.lastCandleTime)
+    .sort((a, b) => a.closeTime - b.closeTime);
+  for (const candle of candles) {
+    if (!state.positions.some((item) => item.id === position.id)) return;
+    if (![candle.open, candle.high, candle.low, candle.close].every(Number.isFinite)
+      || candle.low > candle.high || candle.close <= 0) continue;
+    position.lastCandleTime = candle.closeTime;
+    position.lastPrice = candle.close;
+    const long = position.side === "LONG";
+    const stopHit = long ? candle.low <= position.stop : candle.high >= position.stop;
+    const target1Hit = !position.target1Done && (long ? candle.high >= position.target1 : candle.low <= position.target1);
+    const target2Hit = long ? candle.high >= position.target2 : candle.low <= position.target2;
+    // Conservative candle rule: if stop and any target are touched in one candle, assume stop first.
+    if (stopHit) {
+      exitPosition(state, position, position.stop, position.target1Done ? "BREAKEVEN_OR_TRAILING_STOP" : "STOP_LOSS", candle.closeTime);
+      return;
+    }
+    if (target2Hit) {
+      if (target1Hit && !position.target1Done) {
+        const partialQty = Math.min(position.remainingQty, position.initialQty * 0.5);
+        exitPartial(state, position, partialQty, position.target1, "TAKE_PROFIT_1");
+      }
+      exitPosition(state, position, position.target2, "TAKE_PROFIT_2", candle.closeTime);
+      return;
+    }
     if (target1Hit && !position.target1Done) {
       const partialQty = Math.min(position.remainingQty, position.initialQty * 0.5);
-      const partial = { ...position, remainingQty: partialQty };
       exitPartial(state, position, partialQty, position.target1, "TAKE_PROFIT_1");
+      position.target1Done = true;
+      position.stop = position.entry;
+      recordEvent(state, "PROTECT", position.symbol + " TP1 alındı; stop giriş seviyesine taşındı.", { symbol: position.symbol });
     }
-    exitPosition(state, position, position.target2, "TAKE_PROFIT_2", candle.closeTime);
-    return;
-  }
-  if (target1Hit && !position.target1Done) {
-    const partialQty = Math.min(position.remainingQty, position.initialQty * 0.5);
-    exitPartial(state, position, partialQty, position.target1, "TAKE_PROFIT_1");
-    position.target1Done = true;
-    position.stop = position.entry;
-    recordEvent(state, "PROTECT", position.symbol + " TP1 alındı; stop giriş seviyesine taşındı.", { symbol: position.symbol });
   }
 }
-
 function exitPartial(state, position, qty, price, reason) {
   const fill = position.side === "LONG"
     ? price * (1 - state.settings.slippageRate)
