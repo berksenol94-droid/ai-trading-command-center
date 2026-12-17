@@ -37,6 +37,7 @@ app.get("/api/health", (_req, res) => {
     mode: "ANALYSIS_ONLY",
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
     paperPersistenceConfigured: Boolean(process.env.DATABASE_URL && process.env.PAPER_STORE_ACCESS_TOKEN),
+    marketCandleCollectorEnabled: process.env.MARKET_CANDLE_COLLECTOR_ENABLED === "true" && Boolean(process.env.DATABASE_URL),
     binanceReadOnlyAccountConfigured: Boolean(process.env.BINANCE_API_KEY && process.env.BINANCE_API_SECRET && process.env.BINANCE_ACCOUNT_ACCESS_TOKEN),
     marketProviders: {
       coingeckoConfigured: Boolean(process.env.COINGECKO_DEMO_API_KEY),
