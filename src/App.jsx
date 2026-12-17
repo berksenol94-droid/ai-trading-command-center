@@ -1,14 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { calculateIndicators } from "../server/indicators.js";
 import { evaluateMarket } from "./strategy/scanner.js";
 import { analyzeDailyStructure } from "./strategy/dailyStructure.js";
-import { createPaperState, getPaperMetrics, processPaperSnapshot, closePaperPosition } from "./strategy/paperTrading.js";
-import { parseSpotSymbolFilters } from "./strategy/spotFilters.js";
-import { runBacktest as runHistoricalBacktest, DAY_MS } from "./strategy/backtest.js";
-import { createLatestWriteQueue } from "./strategy/latestWriteQueue.js";
+import FuturesPaperPanel from "./FuturesPaperPanel.jsx";
+import { runStoredFuturesWalkForward } from "./strategy/storedFuturesWalkForward.js";
+import { DAY_MS } from "./strategy/backtest.js";
 
-const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"];
-const BACKTEST_SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
 const formatCompact = (value) => value == null || !Number.isFinite(value)
   ? "—"
   : new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 }).format(value);
@@ -26,80 +22,6 @@ const currency = (value, digits = 2) =>
   value == null || !Number.isFinite(value) ? "—"
     : new Intl.NumberFormat("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
 const dateLabel = (value) => new Date(value).toLocaleString("tr-TR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
-
-async function fetchBinanceSpotFilters() {
-  const url = new URL("https://data-api.binance.vision/api/v3/exchangeInfo");
-  url.searchParams.set("symbols", JSON.stringify(SYMBOLS));
-  const response = await fetch(url);
-  if (!response.ok) throw new Error("Binance Spot exchangeInfo HTTP " + response.status);
-  const payload = await response.json();
-  if (!Array.isArray(payload.symbols)) throw new Error("Binance Spot exchangeInfo formatı geçersiz.");
-  return Object.fromEntries(payload.symbols.map((item) => [item.symbol, parseSpotSymbolFilters(item)]));
-}
-
-async function fetchBinanceDepthSnapshot(symbol) {
-  const url = new URL("https://data-api.binance.vision/api/v3/depth");
-  url.searchParams.set("symbol", symbol);
-  url.searchParams.set("limit", "20");
-  const response = await fetch(url);
-  if (!response.ok) throw new Error("Binance depth " + symbol + " HTTP " + response.status);
-  const payload = await response.json();
-  const bids = (payload.bids || []).slice(0, 10).map(([price, quantity]) => [Number(price), Number(quantity)]);
-  const asks = (payload.asks || []).slice(0, 10).map(([price, quantity]) => [Number(price), Number(quantity)]);
-  if (!bids.length || !asks.length || ![...bids, ...asks].every(([price, quantity]) =>
-    Number.isFinite(price) && price > 0 && Number.isFinite(quantity) && quantity > 0
-  )) throw new Error("Binance depth " + symbol + " geçersiz.");
-  const bestBid = Math.max(...bids.map(([price]) => price));
-  const bestAsk = Math.min(...asks.map(([price]) => price));
-  if (!(bestAsk > bestBid)) throw new Error("Binance depth " + symbol + " crossed/invalid book.");
-  const bidDepth10Usd = bids.reduce((sum, [price, quantity]) => sum + price * quantity, 0);
-  const askDepth10Usd = asks.reduce((sum, [price, quantity]) => sum + price * quantity, 0);
-  const total = bidDepth10Usd + askDepth10Usd;
-  return {
-    bestBid,
-    bestAsk,
-    spreadPct: ((bestAsk - bestBid) / ((bestAsk + bestBid) / 2)) * 100,
-    bidDepth10Usd,
-    askDepth10Usd,
-    depthImbalance: total > 0 ? (bidDepth10Usd - askDepth10Usd) / total : null,
-    lastUpdateId: Number(payload.lastUpdateId),
-    observedAt: Date.now()
-  };
-}
-
-async function fetchHistoricalCandles(symbol, startTime, endTime) {
-  const candles = [];
-  let cursor = startTime;
-  let pages = 0;
-  while (cursor <= endTime && pages < 20) {
-    const url = new URL("https://data-api.binance.vision/api/v3/klines");
-    url.searchParams.set("symbol", symbol);
-    url.searchParams.set("interval", "5m");
-    url.searchParams.set("startTime", String(cursor));
-    url.searchParams.set("endTime", String(endTime));
-    url.searchParams.set("limit", "1000");
-    const response = await fetch(url);
-    if (!response.ok) throw new Error("Binance geçmiş veri " + symbol + " HTTP " + response.status);
-    const rows = await response.json();
-    if (!Array.isArray(rows)) throw new Error(symbol + " için geçmiş mum verisi geçersiz.");
-    if (!rows.length) break;
-    for (const row of rows) {
-      const candle = {
-        openTime: Number(row[0]), open: Number(row[1]), high: Number(row[2]),
-        low: Number(row[3]), close: Number(row[4]), volume: Number(row[5]), closeTime: Number(row[6])
-      };
-      if (Object.values(candle).every(Number.isFinite) && candle.closeTime < Date.now()) candles.push(candle);
-    }
-    const next = Number(rows[rows.length - 1][0]) + 5 * 60 * 1000;
-    if (!(next > cursor)) throw new Error(symbol + " geçmiş veri sayfalamasında ilerleme olmadı.");
-    cursor = next;
-    pages += 1;
-    if (rows.length < 1000) break;
-  }
-  if (pages >= 20 && cursor <= endTime) throw new Error(symbol + " geçmiş veri indirme sayfa sınırına ulaştı.");
-  const unique = new Map(candles.map((candle) => [candle.openTime, candle]));
-  return [...unique.values()].sort((a, b) => a.openTime - b.openTime);
-}
 
 function PriceChart({ candles = [] }) {
   const points = useMemo(() => {
@@ -121,10 +43,6 @@ function decisionClass(decision) { return decision === "LONG" ? "signal-long" : 
 function App() {
   const [snapshot, setSnapshot] = useState(null);
   const [health, setHealth] = useState(null);
-  const [accountTokenInput, setAccountTokenInput] = useState("");
-  const [accountData, setAccountData] = useState(null);
-  const [accountError, setAccountError] = useState("");
-  const [accountLoading, setAccountLoading] = useState(false);
   const [intelligence, setIntelligence] = useState(null);
   const [intelligenceError, setIntelligenceError] = useState("");
   const [intelligenceLoading, setIntelligenceLoading] = useState(false);
@@ -144,141 +62,32 @@ function App() {
   const [analysis, setAnalysis] = useState(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState("");
-  const [paperState, setPaperState] = useState(() => {
-    try { const saved = localStorage.getItem("ai-trading-paper-spot-v2"); return saved ? JSON.parse(saved) : createPaperState(); }
-    catch { return createPaperState(); }
-  });
-  const [paperStorageError, setPaperStorageError] = useState("");
-  const [paperRemoteStatus, setPaperRemoteStatus] = useState("LOCAL_ONLY");
-  const paperRemoteReady = useRef(false);
-  const paperRemoteWriter = useRef(null);
-  if (!paperRemoteWriter.current) {
-    paperRemoteWriter.current = createLatestWriteQueue(async (state, { signal }) => {
-      const response = await fetch("/api/paper/state", {
-        method: "PUT", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
-        body: JSON.stringify({ state }), signal
-      });
-      if (!response.ok) throw new Error("Sunucu Paper Trading kaydı güncellenemedi.");
-    }, {
-      onSuccess: () => setPaperRemoteStatus("CONNECTED"),
-      onError: (err) => {
-        setPaperRemoteStatus("ERROR");
-        setPaperStorageError(err.message || "Sunucu Paper Trading kaydı güncellenemedi.");
-      }
-    });
-    paperRemoteWriter.current.disable();
-  }
   const [backtestLoading, setBacktestLoading] = useState(false);
   const [backtestError, setBacktestError] = useState("");
   const [backtestResult, setBacktestResult] = useState(null);
-  const [derivativesBacktestResult, setDerivativesBacktestResult] = useState(null);
-  const [storageReady] = useState(() => {
-    try { const key = "__paper_storage_test__"; localStorage.setItem(key, "1"); localStorage.removeItem(key); return true; }
-    catch { return false; }
-  });
 
   const loadMarket = useCallback(async () => {
     setRefreshing(true);
     try {
-      const timeframes = ["5m", "15m", "1h", "4h", "1d"];
-      const exchangeFiltersBySymbol = await fetchBinanceSpotFilters().catch(() => ({}));
-      const symbols = await Promise.all(SYMBOLS.map(async (symbol) => {
-        const [frames, binanceBook] = await Promise.all([
-          Promise.all(timeframes.map(async (interval) => {
-          const url = new URL("https://data-api.binance.vision/api/v3/klines");
-          url.searchParams.set("symbol", symbol);
-          url.searchParams.set("interval", interval);
-          url.searchParams.set("limit", "160");
-          const response = await fetch(url);
-          if (!response.ok) throw new Error("Binance " + symbol + " " + interval + " HTTP " + response.status);
-          const rows = await response.json();
-          if (!Array.isArray(rows)) throw new Error("Binance mum verisi beklenen formatta değil.");
-          const now = Date.now();
-          const candles = rows.map((row) => ({
-            openTime: Number(row[0]), open: Number(row[1]), high: Number(row[2]),
-            low: Number(row[3]), close: Number(row[4]), volume: Number(row[5]), closeTime: Number(row[6])
-          })).filter((c) => Object.values(c).every(Number.isFinite) && c.open > 0 && c.high >= c.low && c.close > 0 && c.closeTime < now);
-          if (candles.length < 55) throw new Error("Yetersiz kapanmış mum: " + symbol + " " + interval);
-          return [interval, { indicators: calculateIndicators(candles), candles: candles.slice(-60) }];
-          })),
-          fetchBinanceDepthSnapshot(symbol).catch(() => null)
-        ]);
-        const framesByTime = Object.fromEntries(frames);
-        const trend = (frame) => frame.ema20 == null || frame.ema50 == null ? "UNKNOWN" : frame.ema20 > frame.ema50 ? "UP" : frame.ema20 < frame.ema50 ? "DOWN" : "FLAT";
-        return {
-          symbol,
-          price: framesByTime["5m"].indicators.price,
-          trend1h: trend(framesByTime["1h"].indicators),
-          trend4h: trend(framesByTime["4h"].indicators),
-          indicators: framesByTime["15m"].indicators,
-          candles: framesByTime["5m"].candles,
-          binanceBook,
-          exchangeFilters: exchangeFiltersBySymbol[symbol] || null,
-          dailyAnalysis: analyzeDailyStructure(framesByTime["1d"].candles),
-          dailyCandles: framesByTime["1d"].candles,
-          timeframes: Object.fromEntries(timeframes.filter((tf) => tf !== "1d").map((tf) => [tf, framesByTime[tf].indicators]))
-        };
+      const response = await fetch("/api/futures/market", { cache: "no-store" });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.message || "Binance USD-M Futures verisi alınamadı.");
+      if (payload.market !== "BINANCE_USDM_FUTURES" || !Array.isArray(payload.symbols)) {
+        throw new Error("Futures market snapshot formatı geçersiz.");
+      }
+      const symbols = payload.symbols.map((market) => ({
+        ...market,
+        dailyAnalysis: analyzeDailyStructure(market.dailyCandles || [])
       }));
-      const nextSignals = symbols.map((market) => evaluateMarket(market));
-      setPaperState((previous) => processPaperSnapshot(previous, symbols, nextSignals, Date.now()));
-      setSnapshot({
-        source: "Binance Spot public market data (browser connection, closed candles)",
-        fetchedAt: new Date().toISOString(),
-        symbols,
-        safety: { mode: "PAPER_ONLY", privateAccountData: false, realOrdersEnabled: false }
-      });
+      setSnapshot({ ...payload, symbols });
       setError("");
-    } catch (err) { setError(err.message || "Binance public veri bağlantısı başarısız."); }
+    } catch (err) { setError(err.message || "Binance Futures public veri bağlantısı başarısız."); }
     finally { setLoading(false); setRefreshing(false); }
   }, []);
   const loadHealth = useCallback(async () => {
     try { const response = await fetch("/api/health"); if (response.ok) setHealth(await response.json()); }
     catch { setHealth(null); }
   }, []);
-  const loadPrivateAccount = useCallback(async () => {
-    setAccountLoading(true);
-    try {
-      const response = await fetch("/api/account/binance", { credentials: "same-origin", headers: { "Accept": "application/json" } });
-      const payload = await response.json();
-      if (!response.ok) { if (response.status !== 401) throw new Error(payload.message || "Binance hesabı okunamadı."); setAccountData(null); setAccountError(""); return; }
-      setAccountData(payload);
-      setAccountError("");
-    } catch (err) {
-      setAccountData(null);
-      setAccountError(err.message || "Binance hesap bağlantısı kurulamadı.");
-    } finally {
-      setAccountLoading(false);
-    }
-  }, []);
-  const connectPrivateAccount = useCallback(async () => {
-    if (!accountTokenInput) return;
-    setAccountLoading(true);
-    setAccountError("");
-    try {
-      const response = await fetch("/api/account/session", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json", "Accept": "application/json" },
-        body: JSON.stringify({ accessToken: accountTokenInput })
-      });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.message || "Hesap oturumu açılamadı.");
-      setAccountTokenInput("");
-      await loadPrivateAccount();
-    } catch (err) {
-      setAccountError(err.message || "Hesap oturumu açılamadı.");
-      setAccountLoading(false);
-    }
-  }, [accountTokenInput, loadPrivateAccount]);
-  const disconnectPrivateAccount = useCallback(async () => {
-    try {
-      await fetch("/api/account/session", { method: "DELETE", credentials: "same-origin" });
-    } finally {
-      setAccountData(null);
-      setAccountError("");
-    }
-  }, []);
-  useEffect(() => { if (health?.binanceReadOnlyAccountConfigured) loadPrivateAccount(); }, [health, loadPrivateAccount]);
   const loadIntelligence = useCallback(async () => {
     setIntelligenceLoading(true);
     try {
@@ -293,12 +102,6 @@ function App() {
       setIntelligenceLoading(false);
     }
   }, []);
-  useEffect(() => {
-    try { localStorage.setItem("ai-trading-paper-spot-v2", JSON.stringify(paperState)); setPaperStorageError(""); }
-    catch { setPaperStorageError("Tarayıcı depolaması kullanılamıyor. Güvenlik için yeni paper işlemleri devre dışı bırakılmalıdır."); }
-    if (!paperRemoteReady.current) return;
-    paperRemoteWriter.current.enqueue(paperState);
-  }, [paperState]);
   useEffect(() => {
     loadMarket(); loadHealth(); loadIntelligence();
     const marketTimer = window.setInterval(() => { loadMarket(); loadHealth(); }, 30000);
@@ -373,54 +176,6 @@ function App() {
   const selected = snapshot?.symbols?.find((item) => item.symbol === selectedSymbol);
   const radarResults = useMemo(() => (snapshot?.symbols || []).map((market) => evaluateMarket(market)), [snapshot]);
   const selectedSignal = radarResults.find((item) => item.symbol === selectedSymbol);
-  const paperPrices = Object.fromEntries((snapshot?.symbols || []).map((market) => [market.symbol, market.price]));
-  const paperMetrics = getPaperMetrics(paperState, paperPrices);
-  const latestPaperRescan = paperState.events?.find((event) => event.type === "RESCAN") || null;
-  const connectPaperStorage = async () => {
-    const accessToken = window.prompt("Sunucu PAPER_STORE_ACCESS_TOKEN değerini gir. Bu değer yalnızca bu istekte kullanılır ve tarayıcıya kaydedilmez:");
-    if (!accessToken) return;
-    setPaperRemoteStatus("CONNECTING");
-    paperRemoteReady.current = false;
-    paperRemoteWriter.current.disable();
-    try {
-      const login = await fetch("/api/paper/session", {
-        method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
-        body: JSON.stringify({ accessToken })
-      });
-      if (!login.ok) throw new Error(login.status === 503 ? "Sunucu kalıcı depolama için yapılandırılmamış." : "Sunucu oturumu açılamadı.");
-      const loaded = await fetch("/api/paper/state", { credentials: "same-origin", cache: "no-store" });
-      if (!loaded.ok) throw new Error("Sunucudaki Paper Trading kaydı okunamadı.");
-      const payload = await loaded.json();
-      if (payload.state) {
-        if (payload.state.mode !== "PAPER_ONLY" || !Array.isArray(payload.state.positions) || !Array.isArray(payload.state.trades) || !Array.isArray(payload.state.events)) {
-          throw new Error("Sunucudaki kayıt geçerli PAPER_ONLY formatında değil.");
-        }
-        setPaperState(payload.state);
-      } else {
-        const local = paperState;
-        const saved = await fetch("/api/paper/state", {
-          method: "PUT", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
-          body: JSON.stringify({ state: local })
-        });
-        if (!saved.ok) throw new Error("Mevcut yerel Paper Trading kaydı sunucuya aktarılamadı.");
-      }
-      paperRemoteReady.current = true;
-      paperRemoteWriter.current.enable();
-      setPaperRemoteStatus("CONNECTED");
-    } catch (err) {
-      paperRemoteReady.current = false;
-      setPaperRemoteStatus("ERROR");
-      setPaperStorageError(err.message || "Kalıcı Paper Trading bağlantısı kurulamadı.");
-    }
-  };
-  const disconnectPaperStorage = async () => {
-    try { await fetch("/api/paper/session", { method: "DELETE", credentials: "same-origin" }); } catch {}
-    paperRemoteReady.current = false;
-    paperRemoteWriter.current.disable();
-    setPaperRemoteStatus("LOCAL_ONLY");
-  };
-  const togglePaper = () => setPaperState((previous) => ({ ...previous, enabled: !previous.enabled }));
-  const resetPaper = () => { if (window.confirm("Sanal bakiye, açık pozisyonlar ve işlem geçmişi sıfırlansın mı?")) setPaperState(createPaperState()); };
   const executeHistoricalBacktest = async () => {
     setBacktestLoading(true); setBacktestError(""); setBacktestResult(null); setDerivativesBacktestResult(null);
     try {
