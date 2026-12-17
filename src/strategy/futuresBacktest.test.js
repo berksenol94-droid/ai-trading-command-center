@@ -96,3 +96,43 @@ test("applies isolated liquidation before stop when a candle crosses the liquida
   });
   assert.equal(result.trades[0].exitReason, "LIQUIDATION");
 });
+
+test("uses each symbol's own previous closed candle when timelines have gaps", () => {
+  const btc = [
+    { openTime: T, closeTime: T + 300000 - 1, open: 100, high: 101, low: 99, close: 100 },
+    { openTime: T + 600000, closeTime: T + 900000 - 1, open: 100, high: 101, low: 99, close: 100 },
+    { openTime: T + 1200000, closeTime: T + 1500000 - 1, open: 100, high: 101, low: 99, close: 100 }
+  ];
+  const eth = [
+    { openTime: T + 300000, closeTime: T + 600000 - 1, open: 100, high: 101, low: 99, close: 100 },
+    { openTime: T + 900000, closeTime: T + 1200000 - 1, open: 100, high: 101, low: 99, close: 100 },
+    { openTime: T + 1500000, closeTime: T + 1800000 - 1, open: 100, high: 101, low: 99, close: 100 }
+  ];
+  const result = runFuturesBacktest({
+    candlesBySymbol: { BTCUSDT: btc, ETHUSDT: eth },
+    signalsBySymbol: { ETHUSDT: [longSignal(T + 600000 - 1)] }
+  });
+  const trade = result.trades.find((item) => item.symbol === "ETHUSDT");
+  assert.ok(trade);
+  assert.equal(trade.openedAt, T + 900000);
+});
+
+test("uses mark-price OHLC for liquidation instead of contract traded OHLC", () => {
+  const contract = bars([[100,101,99,100],[100,101,99,100],[100,101,99,100]]);
+  const mark = bars([[100,101,99,100],[100,101,99,100],[100,101,60,70]]);
+  const result = runFuturesBacktest({
+    candlesBySymbol: { BTCUSDT: contract },
+    markPriceCandlesBySymbol: { BTCUSDT: mark },
+    signalsBySymbol: { BTCUSDT: [longSignal(T + 300000 - 1)] }
+  });
+  assert.equal(result.trades[0].exitReason, "LIQUIDATION");
+});
+
+test("fails closed when supplied mark-price history misses a contract candle", () => {
+  const contract = bars([[100,101,99,100],[100,101,99,100]]);
+  const mark = bars([[100,101,99,100]]);
+  assert.throws(() => runFuturesBacktest({
+    candlesBySymbol: { BTCUSDT: contract },
+    markPriceCandlesBySymbol: { BTCUSDT: mark }
+  }), /mark-price candles do not cover/);
+});
