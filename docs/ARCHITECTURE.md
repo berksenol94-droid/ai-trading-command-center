@@ -37,7 +37,7 @@ Open candles are never treated as closed confirmation.
 - Signals are computed at a closed 5m candle; entries are simulated no earlier than the next 5m open.
 - Duplicate candle times are removed and historical data coverage is measured. Coverage below 99.5% fails closed.
 - Historical spread/slippage are explicit proxies; historical order-book depth is not reconstructed.
-- Results must be compared with a buy-and-hold baseline and remain positive after costs across unseen periods before any strategy promotion.
+- Each fold report includes a fee/slippage-adjusted equal-weight buy-and-hold baseline; the strategy must beat this baseline after costs across unseen periods before any strategy promotion.
 
 ## Optional providers
 
