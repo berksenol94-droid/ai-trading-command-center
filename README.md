@@ -4,7 +4,7 @@ Futures paper-simulation research dashboard in active development. The dashboard
 
 ## Active development direction
 
-The current target is Binance USDⓈ-M Futures paper simulation with LONG/SHORT, isolated margin and a default 5x leverage cap. No real order execution is allowed. The Futures paper desk uses a separate ledger and public USDⓈ-M market endpoints. It supports user-triggered virtual LONG/SHORT entries, mark-price updates and simulated exits. Automated strategy signals and historical Futures backtesting are not yet connected. Do not treat the app as production-validated until the end-to-end validation gates in `docs/FUTURES_PAPER_MODE.md` are complete.
+The current target is Binance USDⓈ-M Futures paper simulation with LONG/SHORT, isolated margin and a default 5x leverage cap. No real order execution is allowed. The Futures paper desk uses a separate ledger and public USDⓈ-M market endpoints. It scans BTCUSDT, ETHUSDT, SOLUSDT and WIFUSDT across 5m/15m/1h/4h closed candles with EMA, RSI, MACD, ATR and VWAP, then supports virtual LONG/SHORT execution only after manual enable. The automation defaults OFF and resets OFF after reload. Historical Futures backtesting and walk-forward validation remain outstanding. Do not treat the app as production-validated until the end-to-end validation gates in `docs/FUTURES_PAPER_MODE.md` are complete.
 
 ## Legacy Spot operating model (not the active target)
 
