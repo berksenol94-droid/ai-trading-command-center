@@ -192,3 +192,68 @@ test("backtest diagnostics separate technical LONG and SHORT candidates from fin
   assert.equal(diagnostics.finalShortSignals, 0);
   assert.equal(diagnostics.shortFilteredByDerivatives, diagnostics.technicalShortCandidates);
 });
+
+
+test("historical funding settlements reduce LONG PnL and are included in funding metrics", () => {
+  const candles = [candle(0), candle(1), candle(2), candle(3)];
+  const common = {
+    candlesBySymbol: { BTCUSDT: candles },
+    startTime: candles[1].closeTime,
+    endTime: candles[3].closeTime,
+    evaluator: longEvaluator
+  };
+  const withoutFunding = runBacktest(common);
+  const withFunding = runBacktest({
+    ...common,
+    derivativesBySymbol: { BTCUSDT: { funding: [
+      { fundingTime: candles[2].closeTime, fundingRate: 0.001, markPrice: 100 }
+    ] } }
+  });
+  assert.equal(withFunding.trades.length, 1);
+  assert.ok(withFunding.trades[0].fundingPaid > 0);
+  assert.ok(withFunding.metrics.estimatedFundingPayments > 0);
+  assert.ok(Math.abs((withoutFunding.metrics.netPnl - withFunding.metrics.netPnl) - withFunding.metrics.estimatedFundingPayments) < 0.00001);
+});
+
+test("historical funding credits SHORT positions when the funding rate is positive", () => {
+  const candles = [candle(0), candle(1), candle(2), candle(3)];
+  const shortEvaluator = (market) => ({
+    symbol: market.symbol,
+    decision: "SHORT",
+    score: -80,
+    tradePlan: { entry: market.price, stop: market.price + 1, target1: market.price - 1.5, target2: market.price - 2.5 }
+  });
+  const common = {
+    candlesBySymbol: { BTCUSDT: candles },
+    startTime: candles[1].closeTime,
+    endTime: candles[3].closeTime,
+    evaluator: shortEvaluator
+  };
+  const withoutFunding = runBacktest(common);
+  const withFunding = runBacktest({
+    ...common,
+    derivativesBySymbol: { BTCUSDT: { funding: [
+      { fundingTime: candles[2].closeTime, fundingRate: 0.001, markPrice: 100 }
+    ] } }
+  });
+  assert.equal(withFunding.trades.length, 1);
+  assert.ok(withFunding.trades[0].fundingPaid < 0);
+  assert.ok(withFunding.metrics.estimatedFundingPayments < 0);
+  assert.ok(withFunding.metrics.netPnl > withoutFunding.metrics.netPnl);
+});
+
+test("funding settlements before position entry are not charged to the new position", () => {
+  const candles = [candle(0), candle(1), candle(2), candle(3)];
+  const result = runBacktest({
+    candlesBySymbol: { BTCUSDT: candles },
+    startTime: candles[1].closeTime,
+    endTime: candles[3].closeTime,
+    evaluator: longEvaluator,
+    derivativesBySymbol: { BTCUSDT: { funding: [
+      { fundingTime: candles[1].closeTime, fundingRate: 0.01, markPrice: 100 }
+    ] } }
+  });
+  assert.equal(result.trades.length, 1);
+  assert.equal(result.trades[0].fundingPaid || 0, 0);
+  assert.equal(result.metrics.estimatedFundingPayments, 0);
+});
