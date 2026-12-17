@@ -11,12 +11,24 @@ const row = (openTime, price = 100) => [
 function response(data, ok = true, status = 200) {
   return { ok, status, json: async () => data };
 }
+const exchangeInfo = (symbol = "BTCUSDT") => ({
+  symbols: [{
+    symbol, status: "TRADING", contractType: "PERPETUAL",
+    quoteAsset: "USDT", marginAsset: "USDT",
+    filters: [
+      { filterType: "PRICE_FILTER", tickSize: "0.01" },
+      { filterType: "LOT_SIZE", stepSize: "0.001", minQty: "0.001", maxQty: "1000" },
+      { filterType: "MIN_NOTIONAL", notional: "5" }
+    ]
+  }]
+});
 
 test("fetches and validates contract, mark-price and funding history using public endpoints", async () => {
   const calls = [];
   const fetchImpl = async (url) => {
     calls.push(new URL(url));
     const parsed = new URL(url);
+    if (parsed.pathname.endsWith("/exchangeInfo")) return response(exchangeInfo());
     if (parsed.pathname.endsWith("/fundingRate")) {
       return response([{ fundingTime: T + INTERVAL, fundingRate: "0.0001", markPrice: "100" }]);
     }
@@ -29,7 +41,9 @@ test("fetches and validates contract, mark-price and funding history using publi
   assert.equal(result.candlesBySymbol.BTCUSDT.length, 2);
   assert.equal(result.markPriceCandlesBySymbol.BTCUSDT.length, 2);
   assert.equal(result.fundingBySymbol.BTCUSDT[0].fundingRate, 0.0001);
-  assert.equal(calls.length, 3);
+  assert.equal(result.contractInfoBySymbol.BTCUSDT.contractType, "PERPETUAL");
+  assert.equal(result.contractInfoBySymbol.BTCUSDT.stepSize, 0.001);
+  assert.equal(calls.length, 4);
   assert.ok(calls.some((url) => url.pathname === "/fapi/v1/markPriceKlines"));
 });
 
@@ -38,6 +52,7 @@ test("paginates klines and funding without duplicate timestamps", async () => {
   const fetchImpl = async (url) => {
     const parsed = new URL(url);
     calls.push(parsed);
+    if (parsed.pathname.endsWith("/exchangeInfo")) return response(exchangeInfo("ETHUSDT"));
     if (parsed.pathname.endsWith("/fundingRate")) {
       const start = Number(parsed.searchParams.get("startTime"));
       return response(start <= T ? [
@@ -60,9 +75,12 @@ test("paginates klines and funding without duplicate timestamps", async () => {
 });
 
 test("fails closed when historical candle coverage is below threshold", async () => {
-  const fetchImpl = async (url) => new URL(url).pathname.endsWith("/fundingRate")
-    ? response([])
-    : response([row(T)]);
+  const fetchImpl = async (url) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith("/exchangeInfo")) return response(exchangeInfo());
+    if (path.endsWith("/fundingRate")) return response([]);
+    return response([row(T)]);
+  };
   await assert.rejects(() => fetchFuturesHistoricalData({
     symbols: ["BTCUSDT"], startTime: T, endTime: T + INTERVAL * 3 - 1,
     fetchImpl, includeMarkPrice: false, minCoveragePct: 99.5
@@ -108,4 +126,20 @@ test("historical signal prefixes are unchanged when later candles are appended",
     .filter((signal) => signal.signalCandleCloseTime <= cutoff);
   assert.ok(prefixResult.signalsBySymbol.BTCUSDT.length > 0);
   assert.deepEqual(laterFiltered, prefixResult.signalsBySymbol.BTCUSDT);
+});
+
+test("rejects symbols that are not active USDⓈ-M USDT perpetual contracts", async () => {
+  const fetchImpl = async (url) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith("/exchangeInfo")) {
+      const info = exchangeInfo();
+      info.symbols[0].contractType = "CURRENT_QUARTER";
+      return response(info);
+    }
+    return response([]);
+  };
+  await assert.rejects(() => fetchFuturesHistoricalData({
+    symbols: ["BTCUSDT"], startTime: T, endTime: T + INTERVAL * 2 - 1,
+    fetchImpl, includeMarkPrice: false
+  }), /not an active Binance USDⓈ-M USDT perpetual/);
 });
