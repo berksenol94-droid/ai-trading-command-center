@@ -260,7 +260,6 @@ export function processFuturesPaperSnapshot(previous, markets, signals, now = Da
         position.isolatedWallet -= releasedMargin;
         position.initialMargin -= releasedMargin;
         position.realizedPartialPnl = Number(position.realizedPartialPnl || 0) + pnl - fee;
-        position.realizedPartialPnl = Number(position.realizedPartialPnl || 0) + pnl - fee;
         position.remainingQty -= qty;
         position.target1Done = true;
         position.stop = position.entryPrice;
