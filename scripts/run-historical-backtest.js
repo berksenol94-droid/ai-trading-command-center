@@ -9,12 +9,12 @@ async function fetchCandles(symbol, startTime, endTime) {
   let cursor = startTime;
   let page = 0;
   while (cursor <= endTime && page < 20) {
-    const url = new URL("https://fapi.binance.com/fapi/v1/klines");
+    const url = new URL("https://data-api.binance.vision/api/v3/klines");
     url.searchParams.set("symbol", symbol);
     url.searchParams.set("interval", "5m");
     url.searchParams.set("startTime", String(cursor));
     url.searchParams.set("endTime", String(endTime));
-    url.searchParams.set("limit", "1500");
+    url.searchParams.set("limit", "1000");
 
     let rows;
     let lastError;
@@ -44,7 +44,7 @@ async function fetchCandles(symbol, startTime, endTime) {
     if (!(next > cursor)) throw new Error(symbol + " veri sayfalamasında ilerleme olmadı.");
     cursor = next;
     page += 1;
-    if (rows.length < 1500) break;
+    if (rows.length < 1000) break;
     await new Promise((resolve) => setTimeout(resolve, 150));
   }
   if (page >= 20 && cursor <= endTime) throw new Error(symbol + " için sayfa sınırına ulaşıldı.");
@@ -72,7 +72,7 @@ async function main() {
   });
   const report = {
     generatedAt: new Date().toISOString(),
-    dataSource: "Binance USDⓈ-M Futures public 5m klines",
+    dataSource: "Binance Spot public 5m klines",
     fetchedCandles: counts,
     period: result.period,
     settings: result.settings,
