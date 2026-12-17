@@ -1,0 +1,36 @@
+name: Walk-Forward Historical Paper Backtest
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "src/strategy/backtest.js"
+      - "src/strategy/walkForward.js"
+      - "scripts/run-walk-forward-backtest.js"
+      - ".github/workflows/walk-forward-backtest.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  walk-forward:
+    name: Run 3 independent 30-day out-of-sample folds
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run historical walk-forward paper backtest
+        run: node scripts/run-walk-forward-backtest.js
+      - name: Upload walk-forward report
+        uses: actions/upload-artifact@v4
+        with:
+          name: walk-forward-paper-backtest-report
+          path: walk-forward-backtest-report.json
+          if-no-files-found: error
+          retention-days: 14
