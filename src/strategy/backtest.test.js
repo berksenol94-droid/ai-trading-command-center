@@ -452,4 +452,5 @@ test("Futures backtest requires mark-price candles and applies mark-based liquid
   assert.equal(result.trades[0].exitReason, "LIQUIDATION");
   assert.equal(result.trades[0].leverage, 5);
   assert.ok(result.trades[0].liquidationPrice > 0);
+  assert.ok(result.trades[0].netPnl >= -result.trades[0].initialMargin);
 });
