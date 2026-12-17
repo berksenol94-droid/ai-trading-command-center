@@ -143,3 +143,20 @@ test("rejects symbols that are not active USDⓈ-M USDT perpetual contracts", as
     fetchImpl, includeMarkPrice: false
   }), /not an active Binance USDⓈ-M USDT perpetual/);
 });
+
+test("rejects misaligned historical candle timestamps and invalid coverage thresholds", async () => {
+  const fetchImpl = async (url) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith("/exchangeInfo")) return response(exchangeInfo());
+    if (path.endsWith("/fundingRate")) return response([]);
+    return response([row(T + 1)]);
+  };
+  await assert.rejects(() => fetchFuturesHistoricalData({
+    symbols: ["BTCUSDT"], startTime: T, endTime: T + INTERVAL - 1,
+    fetchImpl, includeMarkPrice: false, minCoveragePct: 99.5
+  }), /coverage is/);
+  await assert.rejects(() => fetchFuturesHistoricalData({
+    symbols: ["BTCUSDT"], startTime: T, endTime: T + INTERVAL - 1,
+    fetchImpl, minCoveragePct: 80
+  }), /coverage must be between 95 and 100/);
+});
