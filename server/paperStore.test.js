@@ -148,3 +148,24 @@ test("paper snapshot uses a transaction with a direct PostgreSQL client", async 
   assert.ok(calls.includes("COMMIT"));
   assert.ok(!calls.includes("ROLLBACK"));
 });
+
+test("market candle storage validates Spot-only data and deduplicates repeated candles", async () => {
+  const inserts = [];
+  const store = createPaperStore({ async query(sql, params) {
+    if (sql.startsWith("INSERT INTO market_candles")) {
+      inserts.push(params);
+      return { rowCount: inserts.length === 1 ? 1 : 0, rows: [] };
+    }
+    return { rowCount: 0, rows: [] };
+  }});
+  const candle = {
+    symbol: "BTCUSDT", timeframe: "5m", openTime: 1_800_000_000_000,
+    closeTime: 1_800_000_299_999, open: 100, high: 102, low: 99,
+    close: 101, volume: 12.5, source: "BINANCE_SPOT"
+  };
+  assert.equal(await store.saveMarketCandles([candle]), 1);
+  assert.equal(await store.saveMarketCandles([candle]), 0);
+  assert.equal(inserts.length, 2);
+  await assert.rejects(() => store.saveMarketCandles([{ ...candle, timeframe: "1m" }]), /Invalid Binance Spot candle/);
+  await assert.rejects(() => store.saveMarketCandles([{ ...candle, source: "OTHER_EXCHANGE" }]), /Invalid Binance Spot candle/);
+});
