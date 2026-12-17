@@ -1,12 +1,13 @@
 import { calculateIndicators } from "./indicators.js";
 import { FUTURES_SYMBOLS, fetchPublicFuturesJson, parseFuturesMarkPrice, parseClosedFuturesMarkCandles, parseFuturesFundingRates } from "./futuresMarket.js";
 
-const TIMEFRAMES = Object.freeze(["5m", "15m", "1h", "4h"]);
+const TIMEFRAMES = Object.freeze(["5m", "15m", "1h", "4h", "1d"]);
 const INTERVAL_MS = Object.freeze({
   "5m": 300000,
   "15m": 900000,
   "1h": 3600000,
-  "4h": 14400000
+  "4h": 14400000,
+  "1d": 86400000
 });
 const cache = { value: null, expiresAt: 0, pending: null };
 
@@ -79,6 +80,7 @@ export async function buildFuturesMarketSnapshot({ fetchImpl = fetch, now = Date
       trend4h: trend(frames["4h"]),
       indicators: frames["15m"].indicators,
       candles: frames["5m"].candles.slice(-60),
+      dailyCandles: frames["1d"].candles.slice(-60),
       timeframes: Object.fromEntries(TIMEFRAMES.map((timeframe) => [
         timeframe, frames[timeframe].indicators
       ]))
