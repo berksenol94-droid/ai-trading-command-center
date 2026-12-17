@@ -30,7 +30,7 @@ The simulator requires fresh bid/ask data and valid exchange quantity/notional f
 - Liquidation checks use mark-price candle OHLC when supplied and fail closed if supplied mark history does not cover contract candles.
 - Each symbol's signals are aligned to that symbol's own preceding closed candle, even if another symbol has missing timestamps.
 - Remaining positions are marked out at the final available close; the final equity-curve point reconciles to realized ending balance.
-- Run a prepared public-data simulation with `npm run backtest:futures -- --days=30` (optional `--symbols=BTCUSDT,ETHUSDT`, `--min-coverage=99.5`). The command prints a JSON report and does not write files or place orders.
+- Run a prepared public-data simulation with `npm run backtest:futures -- --days=30` (optional `--symbols=BTCUSDT,ETHUSDT`, `--min-coverage=99.5`). For chronological out-of-sample folds use `npm run backtest:futures -- --days=90 --folds=3 --warmup-days=15`. The runner downloads warm-up history, calculates signals only from candles closed at each decision timestamp, and prints a JSON report without writing files or placing orders.
 - Dashboard controls and chronological Futures walk-forward folds are not yet integrated.
 
 Input contract:
@@ -43,7 +43,7 @@ Input contract:
 1. Run the full test suite and production build on every change.
 2. Complete exchange contract metadata validation and test historical data coverage against real Binance public responses.
 3. Add contract-specific maintenance-margin brackets, tick/step/min-notional filters and further realistic gap/fill behavior.
-4. Add Futures walk-forward folds and unseen out-of-sample reports, separately for LONG and SHORT.
+4. Validate the new chronological Futures walk-forward runner on multiple date windows and unseen out-of-sample reports, separately for LONG and SHORT; then add automated report artifacts to CI.
 5. Validate restart persistence, accounting invariants, stale-data fail-closed behavior and duplicate-event idempotency.
 6. Keep live execution absent unless a separate explicit product and safety decision is made.
 
