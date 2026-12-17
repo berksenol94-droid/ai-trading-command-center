@@ -1,5 +1,5 @@
 import { calculateIndicators } from "./indicators.js";
-import { FUTURES_SYMBOLS, fetchPublicFuturesJson, parseFuturesMarkPrice } from "./futuresMarket.js";
+import { FUTURES_SYMBOLS, fetchPublicFuturesJson, parseFuturesMarkPrice, parseClosedFuturesMarkCandles, parseFuturesFundingRates } from "./futuresMarket.js";
 
 const TIMEFRAMES = Object.freeze(["5m", "15m", "1h", "4h"]);
 const INTERVAL_MS = Object.freeze({
@@ -41,7 +41,7 @@ function parseClosedTimeframe(rows, symbol, timeframe, now) {
 export async function buildFuturesMarketSnapshot({ fetchImpl = fetch, now = Date.now } = {}) {
   const capturedAt = now();
   const markets = await Promise.all(FUTURES_SYMBOLS.map(async (symbol) => {
-    const [frameResults, markPayload] = await Promise.all([
+    const [frameResults, markPayload, markKlineRows, fundingRows] = await Promise.all([
       Promise.all(TIMEFRAMES.map(async (timeframe) => {
         const rows = await fetchPublicFuturesJson("/fapi/v1/klines", {
           symbol, interval: timeframe, limit: 160
@@ -52,10 +52,14 @@ export async function buildFuturesMarketSnapshot({ fetchImpl = fetch, now = Date
         }
         return [timeframe, { candles, indicators: calculateIndicators(candles) }];
       })),
-      fetchPublicFuturesJson("/fapi/v1/premiumIndex", { symbol }, fetchImpl)
+      fetchPublicFuturesJson("/fapi/v1/premiumIndex", { symbol }, fetchImpl),
+      fetchPublicFuturesJson("/fapi/v1/markPriceKlines", { symbol, interval: "5m", limit: 60 }, fetchImpl),
+      fetchPublicFuturesJson("/fapi/v1/fundingRate", { symbol, limit: 1 }, fetchImpl)
     ]);
     const frames = Object.fromEntries(frameResults);
     const mark = parseFuturesMarkPrice(markPayload, symbol, capturedAt);
+    const markCandles = parseClosedFuturesMarkCandles(markKlineRows, symbol, capturedAt);
+    const funding = parseFuturesFundingRates(fundingRows, symbol, capturedAt);
     const trend = (frame) => {
       const { ema20, ema50 } = frame.indicators;
       if (ema20 === null || ema50 === null) return "UNKNOWN";
@@ -65,7 +69,10 @@ export async function buildFuturesMarketSnapshot({ fetchImpl = fetch, now = Date
       symbol,
       price: mark.markPrice,
       markPrice: mark.markPrice,
+      markObservedAt: mark.observedAt,
       indexPrice: mark.indexPrice,
+      markCandles,
+      funding,
       fundingRate: mark.lastFundingRate,
       nextFundingTime: mark.nextFundingTime,
       trend1h: trend(frames["1h"]),
