@@ -25,6 +25,7 @@ export async function runStoredSpotWalkForward({
   evaluator
 } = {}) {
   if (!Number.isSafeInteger(startTime) || !Number.isSafeInteger(endTime) ||
+      !Number.isSafeInteger(endTime + 1) ||
       startTime < 0 || endTime <= startTime ||
       startTime % FIVE_MINUTES !== 0 ||
       (endTime + 1 - startTime) % FIVE_MINUTES !== 0 ||
