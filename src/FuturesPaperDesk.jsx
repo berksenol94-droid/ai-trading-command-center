@@ -76,7 +76,10 @@ async function fetchFuturesMarkets() {
         symbol,
         timeframes: Object.fromEntries(TIMEFRAMES.map((tf) => [tf, frames[tf].indicators]))
       };
-      const signal = evaluateMarket(signalMarket, { threshold: 65, allowShort: true });
+      const signal = {
+        ...evaluateMarket(signalMarket, { threshold: 65, allowShort: true }),
+        signalCandleCloseTime: lastClosedCandle.closeTime
+      };
       return {
         symbol, markPrice,
         fundingRate: Number(latestFunding.fundingRate),
