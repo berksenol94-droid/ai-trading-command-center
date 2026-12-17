@@ -132,6 +132,7 @@ test("partial take-profit books its PnL exactly once and moves stop to entry", (
   const before = opened.positions[0];
   const candleMarket = {
     ...market("BTCUSDT", 104.5),
+    book: { bestBid: 104.4, bestAsk: 104.6, observedAt: NOW + 300_001 },
     lastClosedCandle: { open: 100, high: 105, low: 100, close: 104.5, closeTime: NOW + 300_000 }
   };
   const next = processFuturesPaperSnapshot(opened, [candleMarket], [], NOW + 300_001);
