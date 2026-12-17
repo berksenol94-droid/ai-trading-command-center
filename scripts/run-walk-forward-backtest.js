@@ -141,9 +141,10 @@ async function main() {
   const now = Date.now();
   const todayUtc = utcDate(now);
   const yesterdayUtc = addUtcDays(todayUtc, -1);
-  const dataStart = Math.floor((now - TOTAL_DAYS * DAY_MS) / FIVE_MINUTES) * FIVE_MINUTES;
   // Daily archives are published after UTC day close; use the last fully completed UTC day.
   const dataEnd = Date.parse(todayUtc + "T00:00:00.000Z") - 1;
+  // Anchor the start to the same completed-day boundary so the requested 15 + 3x30 day span is exact.
+  const dataStart = Math.floor((dataEnd + 1 - TOTAL_DAYS * DAY_MS) / FIVE_MINUTES) * FIVE_MINUTES;
   const dates = dateRange(utcDate(dataStart), yesterdayUtc);
   const entries = await Promise.all(SYMBOLS.map(async (symbol) => [
     symbol, await fetchCandles(symbol, dates, dataStart, dataEnd)
