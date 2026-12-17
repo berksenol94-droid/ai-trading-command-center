@@ -92,7 +92,7 @@ function currentEquity(balance, positions, marks, feeRate) {
   return balance + unrealized;
 }
 
-function summarise(trades, startingBalance, endingBalance, maxDrawdownPct, fees, slippage, perSymbol) {
+function summarise(trades, startingBalance, endingBalance, maxDrawdownPct, fees, slippage, fundingPayments, perSymbol) {
   const closed = trades.filter((trade) => trade.status === "CLOSED");
   const wins = closed.filter((trade) => trade.netPnl > 0);
   const losses = closed.filter((trade) => trade.netPnl < 0);
@@ -156,6 +156,7 @@ function summarise(trades, startingBalance, endingBalance, maxDrawdownPct, fees,
     byScoreBand,
     estimatedFees: round(fees, 4),
     estimatedSlippage: round(slippage, 4),
+    estimatedFundingPayments: round(fundingPayments, 4),
     perSymbol
   };
 }
@@ -205,6 +206,7 @@ export function runBacktest({
   let maxDrawdownPct = 0;
   let totalFees = 0;
   let totalSlippage = 0;
+  let totalFundingPayments = 0;
   let dailyLocked = false;
   let positions = [];
   const trades = [];
@@ -330,7 +332,8 @@ export function runBacktest({
     positions.push({
       id, tradeId: id, symbol, side: signal.decision, entry: entryFill,
       initialQty: qty, remainingQty: qty, stop: plan.stop, target1: plan.target1,
-      target2: plan.target2, target1Done: false, netPnl: -entryFee
+      target2: plan.target2, target1Done: false, netPnl: -entryFee,
+      openedAt: now, lastFundingTime: now, fundingPaid: 0
     });
   }
 
@@ -350,6 +353,29 @@ export function runBacktest({
     for (const symbol of symbols) {
       if (pending[symbol] && !dailyLocked) tryOpen(symbol, bars[symbol], pending[symbol], time - FIVE_MINUTES + 1);
       delete pending[symbol];
+    }
+
+    // Apply each historical funding settlement once while the position is open.
+    // Funding events inside a 5m candle are booked before that candle's OHLC exit
+    // check because intrabar ordering cannot be reconstructed from OHLC data.
+    for (const position of [...positions]) {
+      const fundingRows = derivativesBySymbol?.[position.symbol]?.funding || [];
+      for (const funding of fundingRows) {
+        const fundingTime = Number(funding?.fundingTime);
+        const fundingRate = Number(funding?.fundingRate);
+        if (!finite(fundingTime) || !finite(fundingRate) || fundingTime <= position.lastFundingTime || fundingTime > time) continue;
+        const markPrice = Number(funding?.markPrice);
+        const settlementPrice = finite(markPrice) && markPrice > 0 ? markPrice : bars[position.symbol].close;
+        const direction = position.side === "LONG" ? 1 : -1;
+        const payment = direction * fundingRate * settlementPrice * position.remainingQty;
+        balance -= payment;
+        position.netPnl -= payment;
+        position.fundingPaid += payment;
+        totalFundingPayments += payment;
+        position.lastFundingTime = fundingTime;
+        const trade = trades.find((item) => item.id === position.tradeId);
+        if (trade) trade.fundingPaid = round((trade.fundingPaid || 0) + payment, 8);
+      }
     }
 
     // Evaluate every open position against the full current candle. If stop and target
@@ -439,7 +465,7 @@ export function runBacktest({
     if (finalBar) applyExit(position, position.remainingQty, finalBar.close, "END_OF_TEST", finalTime);
   }
   const stats = summarise(
-    trades, settings.startingBalance, balance, maxDrawdownPct, totalFees, totalSlippage,
+    trades, settings.startingBalance, balance, maxDrawdownPct, totalFees, totalSlippage, totalFundingPayments,
     Object.fromEntries(Object.entries(perSymbol).map(([symbol, item]) => [symbol, {
       ...item,
       netPnl: round(item.netPnl, 4),
