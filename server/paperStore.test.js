@@ -253,6 +253,11 @@ test("Futures market batch validates and atomically persists candles, funding an
       takerBuyBaseVolume: 4, takerBuyQuoteVolume: 400,
       source: "BINANCE_USDM_FUTURES"
     }],
+    markCandles: [{
+      symbol: "BTCUSDT", timeframe: "5m", openTime,
+      closeTime: openTime + 299999, open: 100, high: 102, low: 99,
+      close: 101, source: "BINANCE_USDM_MARK_PRICE"
+    }],
     fundingRates: [{
       symbol: "BTCUSDT", fundingTime: openTime, fundingRate: 0.0001,
       markPrice: 101, source: "BINANCE_USDM_FUTURES"
@@ -264,10 +269,10 @@ test("Futures market batch validates and atomically persists candles, funding an
       source: "BINANCE_USDM_FUTURES"
     }]
   };
-  assert.equal(await store.saveFuturesMarketBatch(batch), 3);
+  assert.equal(await store.saveFuturesMarketBatch(batch), 4);
   assert.ok(calls.some((call) => call.sql === "BEGIN"));
   assert.ok(calls.some((call) => call.sql === "COMMIT"));
-  assert.equal(calls.filter((call) => call.sql.startsWith("INSERT INTO futures_")).length, 3);
+  assert.equal(calls.filter((call) => call.sql.startsWith("INSERT INTO futures_")).length, 4);
   await assert.rejects(() => store.saveFuturesMarketBatch({
     ...batch,
     candles: [{ ...batch.candles[0], source: "BINANCE_SPOT" }]
@@ -311,6 +316,11 @@ test("Futures historical reads are bounded and normalize database numerics", asy
       taker_buy_base_volume: "4", taker_buy_quote_volume: "400",
       source: "BINANCE_USDM_FUTURES"
     }] };
+    if (sql.startsWith("SELECT symbol,timeframe,open_time,close_time,open,high,low,close,source FROM futures_mark_price_candles")) return { rows: [{
+      symbol: "BTCUSDT", timeframe: "5m", open_time: "1800000000000",
+      close_time: "1800000299999", open: "100", high: "102", low: "99",
+      close: "101", source: "BINANCE_USDM_MARK_PRICE"
+    }] };
     if (sql.startsWith("SELECT symbol,funding_time")) return { rows: [{
       symbol: "BTCUSDT", funding_time: "1800000000000", funding_rate: "0.0001",
       mark_price: "101", source: "BINANCE_USDM_FUTURES"
@@ -328,6 +338,12 @@ test("Futures historical reads are bounded and normalize database numerics", asy
   });
   assert.equal(candle[0].quoteVolume, 1000);
   assert.equal(candle[0].tradeCount, 5);
+  const markCandles = await store.getFuturesMarkCandles({
+    symbol: "BTCUSDT", fromTime: 1_800_000_000_000,
+    toTime: 1_800_000_100_000, limit: 100
+  });
+  assert.equal(markCandles[0].close, 101);
+  assert.equal(markCandles[0].source, "BINANCE_USDM_MARK_PRICE");
   const funding = await store.getFuturesFundingRates({
     symbol: "BTCUSDT", fromTime: 1_800_000_000_000,
     toTime: 1_800_000_100_000
