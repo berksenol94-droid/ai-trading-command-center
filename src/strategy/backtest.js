@@ -8,6 +8,7 @@ export const BACKTEST_DEFAULTS = Object.freeze({
   dailyLossLimit: 0.015,
   maxLeverage: 3,
   feeRate: 0.0004,
+  spreadRate: 0.0002,
   slippageRate: 0.0002,
   maxOpenPositions: 3,
   minNetRewardRisk: 2,
@@ -77,8 +78,12 @@ function marketIndicators(frames, symbol, candle) {
   };
 }
 
-function closeFill(side, rawPrice, slippageRate) {
-  return side === "LONG" ? rawPrice * (1 - slippageRate) : rawPrice * (1 + slippageRate);
+function executionCostRate(settings) {
+  return settings.slippageRate + settings.spreadRate / 2;
+}
+
+function closeFill(side, rawPrice, costRate) {
+  return side === "LONG" ? rawPrice * (1 - costRate) : rawPrice * (1 + costRate);
 }
 
 function currentEquity(balance, positions, marks, feeRate) {
@@ -92,7 +97,7 @@ function currentEquity(balance, positions, marks, feeRate) {
   return balance + unrealized;
 }
 
-function summarise(trades, startingBalance, endingBalance, maxDrawdownPct, fees, slippage, fundingPayments, perSymbol) {
+function summarise(trades, startingBalance, endingBalance, maxDrawdownPct, fees, spread, slippage, fundingPayments, perSymbol) {
   const closed = trades.filter((trade) => trade.status === "CLOSED");
   const wins = closed.filter((trade) => trade.netPnl > 0);
   const losses = closed.filter((trade) => trade.netPnl < 0);
@@ -155,6 +160,7 @@ function summarise(trades, startingBalance, endingBalance, maxDrawdownPct, fees,
     byExitReason,
     byScoreBand,
     estimatedFees: round(fees, 4),
+    estimatedSpread: round(spread, 4),
     estimatedSlippage: round(slippage, 4),
     estimatedFundingPayments: round(fundingPayments, 4),
     perSymbol
@@ -177,7 +183,7 @@ export function runBacktest({
   const settings = { ...BACKTEST_DEFAULTS, ...overrides };
   if (!(settings.startingBalance > 0) || !(settings.riskPerTrade > 0) ||
       !(settings.maxLeverage > 0) || !(settings.feeRate >= 0) ||
-      !(settings.slippageRate >= 0)) {
+      !(settings.spreadRate >= 0) || !(settings.slippageRate >= 0)) {
     throw new Error("Backtest risk settings geçersiz.");
   }
   const symbols = Object.keys(candlesBySymbol || {});
@@ -205,6 +211,7 @@ export function runBacktest({
   let peakEquity = settings.startingBalance;
   let maxDrawdownPct = 0;
   let totalFees = 0;
+  let totalSpread = 0;
   let totalSlippage = 0;
   let totalFundingPayments = 0;
   let dailyLocked = false;
@@ -231,7 +238,8 @@ export function runBacktest({
 
   function applyExit(position, qty, rawPrice, reason, candleTime) {
     if (!(qty > 0)) return;
-    const fill = closeFill(position.side, rawPrice, settings.slippageRate);
+    const spreadRate = settings.spreadRate / 2;
+    const fill = closeFill(position.side, rawPrice, executionCostRate(settings));
     const direction = position.side === "LONG" ? 1 : -1;
     const gross = (fill - position.entry) * direction * qty;
     const fee = Math.abs(fill * qty) * settings.feeRate;
@@ -240,7 +248,8 @@ export function runBacktest({
     position.netPnl += net;
     position.remainingQty = Math.max(0, position.remainingQty - qty);
     totalFees += fee;
-    totalSlippage += Math.abs(fill - rawPrice) * qty;
+    totalSpread += Math.abs(rawPrice * spreadRate) * qty;
+    totalSlippage += Math.abs(rawPrice * settings.slippageRate) * qty;
     position.lastExitPrice = fill;
     if (position.remainingQty <= 1e-10) {
       const trade = trades.find((item) => item.id === position.tradeId);
@@ -267,15 +276,16 @@ export function runBacktest({
     const riskBudget = equity * settings.riskPerTrade;
     if (!(riskBudget > 0) || !finite(riskBudget)) return;
     const isLong = signal.decision === "LONG";
+    const costRate = executionCostRate(settings);
     const entryFill = isLong
-      ? bar.open * (1 + settings.slippageRate)
-      : bar.open * (1 - settings.slippageRate);
+      ? bar.open * (1 + costRate)
+      : bar.open * (1 - costRate);
     const stopFillEstimate = isLong
-      ? plan.stop * (1 - settings.slippageRate)
-      : plan.stop * (1 + settings.slippageRate);
+      ? plan.stop * (1 - costRate)
+      : plan.stop * (1 + costRate);
     const target2FillEstimate = isLong
-      ? plan.target2 * (1 - settings.slippageRate)
-      : plan.target2 * (1 + settings.slippageRate);
+      ? plan.target2 * (1 - costRate)
+      : plan.target2 * (1 + costRate);
     const stopIsOnCorrectSide = isLong
       ? plan.stop < entryFill && plan.target2 > entryFill
       : plan.stop > entryFill && plan.target2 < entryFill;
@@ -308,7 +318,8 @@ export function runBacktest({
     const id = symbol + "-" + now;
     balance -= entryFee;
     totalFees += entryFee;
-    totalSlippage += Math.abs(entryFill - bar.open) * qty;
+    totalSpread += Math.abs(bar.open * (settings.spreadRate / 2)) * qty;
+    totalSlippage += Math.abs(bar.open * settings.slippageRate) * qty;
     const trade = {
       id, symbol, side: signal.decision, status: "OPEN",
       openedAt: now, entryPrice: round(entryFill, 8), initialQty: round(qty, 10),
@@ -465,7 +476,7 @@ export function runBacktest({
     if (finalBar) applyExit(position, position.remainingQty, finalBar.close, "END_OF_TEST", finalTime);
   }
   const stats = summarise(
-    trades, settings.startingBalance, balance, maxDrawdownPct, totalFees, totalSlippage, totalFundingPayments,
+    trades, settings.startingBalance, balance, maxDrawdownPct, totalFees, totalSpread, totalSlippage, totalFundingPayments,
     Object.fromEntries(Object.entries(perSymbol).map(([symbol, item]) => [symbol, {
       ...item,
       netPnl: round(item.netPnl, 4),
@@ -484,6 +495,7 @@ export function runBacktest({
       positionSizingMode: settings.positionSizingMode || "RISK_BUDGET",
       targetLeverage: settings.targetLeverage || null,
       feeRate: settings.feeRate,
+      spreadRate: settings.spreadRate,
       slippageRate: settings.slippageRate,
       minNetRewardRisk: settings.minNetRewardRisk
     },
