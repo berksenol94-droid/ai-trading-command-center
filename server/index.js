@@ -388,13 +388,16 @@ if (process.env.FUTURES_MARKET_COLLECTOR_ENABLED === "true" && process.env.DATAB
       await store.initialize();
       if (shuttingDown) return;
       const backfillDays = Number(process.env.FUTURES_MARKET_BACKFILL_DAYS ?? 105);
-      if (Number.isInteger(backfillDays) && backfillDays > 0) {
-        try {
-          const report = await backfillFuturesMarketHistory({ store, days: backfillDays });
-          console.log("Binance USD-M Futures history backfill completed:", report.symbols);
-        } catch (error) {
-          console.error("Binance USD-M Futures history backfill incomplete:", error.message || error);
-        }
+      if (!Number.isInteger(backfillDays) || backfillDays < 1 || backfillDays > 300) {
+        console.error("Binance USD-M Futures collector not started: FUTURES_MARKET_BACKFILL_DAYS must be an integer from 1 to 300.");
+        return;
+      }
+      try {
+        const report = await backfillFuturesMarketHistory({ store, days: backfillDays });
+        console.log("Binance USD-M Futures history backfill completed:", report.symbols);
+      } catch (error) {
+        console.error("Binance USD-M Futures collector not started because history backfill is incomplete:", error.message || error);
+        return;
       }
       if (shuttingDown) return;
       const collector = createFuturesMarketCollector({ store });
