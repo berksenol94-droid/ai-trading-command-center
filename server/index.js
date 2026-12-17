@@ -16,7 +16,7 @@ const aiRequestLog = new Map();
 
 app.disable("x-powered-by");
 app.use(helmet({ contentSecurityPolicy: false }));
-app.use(express.json({ limit: "32kb" }));
+app.use(express.json({ limit: "256kb" }));
 
 app.use("/api/ai", (req, res, next) => {
   const now = Date.now();
