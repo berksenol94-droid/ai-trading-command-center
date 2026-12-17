@@ -168,4 +168,5 @@ test("market candle storage validates Spot-only data and deduplicates repeated c
   assert.equal(inserts.length, 2);
   await assert.rejects(() => store.saveMarketCandles([{ ...candle, timeframe: "1m" }]), /Invalid Binance Spot candle/);
   await assert.rejects(() => store.saveMarketCandles([{ ...candle, source: "OTHER_EXCHANGE" }]), /Invalid Binance Spot candle/);
+  await assert.rejects(() => store.saveMarketCandles([{ ...candle, closeTime: candle.openTime + 1000 }]), /Invalid Binance Spot candle/);
 });
