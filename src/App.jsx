@@ -148,6 +148,9 @@ function App() {
     catch { return createPaperState(); }
   });
   const [paperStorageError, setPaperStorageError] = useState("");
+  const [paperRemoteStatus, setPaperRemoteStatus] = useState("LOCAL_ONLY");
+  const paperRemoteReady = useRef(false);
+  const paperRemoteSaving = useRef(false);
   const [backtestLoading, setBacktestLoading] = useState(false);
   const [backtestError, setBacktestError] = useState("");
   const [backtestResult, setBacktestResult] = useState(null);
@@ -277,6 +280,19 @@ function App() {
   useEffect(() => {
     try { localStorage.setItem("ai-trading-paper-spot-v2", JSON.stringify(paperState)); setPaperStorageError(""); }
     catch { setPaperStorageError("Tarayıcı depolaması kullanılamıyor. Güvenlik için yeni paper işlemleri devre dışı bırakılmalıdır."); }
+    if (!paperRemoteReady.current) return;
+    if (paperRemoteSaving.current) return;
+    paperRemoteSaving.current = true;
+    fetch("/api/paper/state", {
+      method: "PUT", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
+      body: JSON.stringify({ state: paperState })
+    }).then((response) => {
+      if (!response.ok) throw new Error("Sunucu Paper Trading kaydı güncellenemedi.");
+      setPaperRemoteStatus("CONNECTED");
+    }).catch((err) => {
+      setPaperRemoteStatus("ERROR");
+      setPaperStorageError(err.message || "Sunucu Paper Trading kaydı güncellenemedi.");
+    }).finally(() => { paperRemoteSaving.current = false; });
   }, [paperState]);
   useEffect(() => {
     loadMarket(); loadHealth(); loadIntelligence();
@@ -355,6 +371,46 @@ function App() {
   const paperPrices = Object.fromEntries((snapshot?.symbols || []).map((market) => [market.symbol, market.price]));
   const paperMetrics = getPaperMetrics(paperState, paperPrices);
   const latestPaperRescan = paperState.events?.find((event) => event.type === "RESCAN") || null;
+  const connectPaperStorage = async () => {
+    const accessToken = window.prompt("Sunucu PAPER_STORE_ACCESS_TOKEN değerini gir. Bu değer yalnızca bu istekte kullanılır ve tarayıcıya kaydedilmez:");
+    if (!accessToken) return;
+    setPaperRemoteStatus("CONNECTING");
+    paperRemoteReady.current = false;
+    try {
+      const login = await fetch("/api/paper/session", {
+        method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
+        body: JSON.stringify({ accessToken })
+      });
+      if (!login.ok) throw new Error(login.status === 503 ? "Sunucu kalıcı depolama için yapılandırılmamış." : "Sunucu oturumu açılamadı.");
+      const loaded = await fetch("/api/paper/state", { credentials: "same-origin", cache: "no-store" });
+      if (!loaded.ok) throw new Error("Sunucudaki Paper Trading kaydı okunamadı.");
+      const payload = await loaded.json();
+      if (payload.state) {
+        if (payload.state.mode !== "PAPER_ONLY" || !Array.isArray(payload.state.positions) || !Array.isArray(payload.state.trades) || !Array.isArray(payload.state.events)) {
+          throw new Error("Sunucudaki kayıt geçerli PAPER_ONLY formatında değil.");
+        }
+        setPaperState(payload.state);
+      } else {
+        const local = paperState;
+        const saved = await fetch("/api/paper/state", {
+          method: "PUT", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
+          body: JSON.stringify({ state: local })
+        });
+        if (!saved.ok) throw new Error("Mevcut yerel Paper Trading kaydı sunucuya aktarılamadı.");
+      }
+      paperRemoteReady.current = true;
+      setPaperRemoteStatus("CONNECTED");
+    } catch (err) {
+      paperRemoteReady.current = false;
+      setPaperRemoteStatus("ERROR");
+      setPaperStorageError(err.message || "Kalıcı Paper Trading bağlantısı kurulamadı.");
+    }
+  };
+  const disconnectPaperStorage = async () => {
+    try { await fetch("/api/paper/session", { method: "DELETE", credentials: "same-origin" }); } catch {}
+    paperRemoteReady.current = false;
+    setPaperRemoteStatus("LOCAL_ONLY");
+  };
   const togglePaper = () => setPaperState((previous) => ({ ...previous, enabled: !previous.enabled }));
   const resetPaper = () => { if (window.confirm("Sanal bakiye, açık pozisyonlar ve işlem geçmişi sıfırlansın mı?")) setPaperState(createPaperState()); };
   const executeHistoricalBacktest = async () => {
@@ -617,6 +673,9 @@ function App() {
     </section>
     <section className="panel paper-panel">
       <div className="section-heading"><div><div className="eyebrow">SIMULATED EXECUTION ENGINE</div><h2>Paper trading masası</h2></div><span className="decision-chip signal-wait">GERÇEK PARA YOK</span></div>
+      <div className="paper-subheading"><strong>Kalıcı sunucu kaydı</strong><span>{paperRemoteStatus === "CONNECTED" ? "BAĞLI" : paperRemoteStatus === "CONNECTING" ? "BAĞLANIYOR" : paperRemoteStatus === "ERROR" ? "BAĞLANTI HATASI" : "YALNIZCA TARAYICI"}</span></div>
+      <div className="paper-actions"><button className="secondary-button" onClick={paperRemoteStatus === "CONNECTED" ? disconnectPaperStorage : connectPaperStorage} disabled={paperRemoteStatus === "CONNECTING"}>{paperRemoteStatus === "CONNECTED" ? "Sunucu bağlantısını kes" : "Sunucu kaydına bağlan"}</button></div>
+      <div className="paper-safety-note">Sunucu bağlantısı isteğe bağlıdır. Bağlanırken sunucuda kayıt varsa o yüklenir; kayıt yoksa mevcut yerel kayıt ilk kez aktarılır. Erişim anahtarı tarayıcı depolamasına yazılmaz.</div>
       <div className="paper-toolbar"><div><strong>{paperState.enabled ? "OTOMATİK PAPER AÇIK" : "OTOMATİK PAPER KAPALI"}</strong><small>Yalnızca sanal bakiye · 100 USDT başlangıç · en fazla 2 nakit karşılığı spot pozisyon</small></div><div className="paper-actions"><button className={paperState.enabled ? "secondary-button danger-button" : "primary-button"} onClick={togglePaper} disabled={!storageReady || Boolean(paperStorageError)}>{paperState.enabled ? "Otomatiği durdur" : "Paper otomatiği başlat"}</button><button className="secondary-button" onClick={resetPaper}>Sıfırla</button></div></div>
       {!storageReady && <div className="alert error-alert">Bu tarayıcıda kalıcı yerel depolama kullanılamıyor. Paper otomatik giriş güvenlik için kapalı.</div>}
       {paperStorageError && <div className="alert error-alert">{paperStorageError}</div>}
