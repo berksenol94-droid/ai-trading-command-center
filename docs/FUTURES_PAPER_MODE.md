@@ -1,0 +1,57 @@
+# Binance USDⓈ-M Futures Paper Simulation
+
+## Product boundary
+
+The active product direction is Binance USDⓈ-M Futures paper research, not Spot. The dashboard contains a separate Futures paper desk and ledger. Legacy Spot code remains in the repository but is not the active strategy target.
+
+- PAPER_ONLY simulation; no authenticated trading endpoints.
+- No real order placement, cancellation, modification, leverage changes, transfers or withdrawals.
+- Public market data and deterministic local historical fixtures only.
+- 5x hard leverage cap, ISOLATED margin, LONG and SHORT.
+- Paper automation defaults OFF and is forced OFF after a page reload.
+- A backtest or paper result is not a prediction or evidence of future profitability.
+
+## Live-market paper desk
+
+`src/FuturesPaperDesk.jsx` uses public Binance USDⓈ-M market data for BTCUSDT, ETHUSDT, SOLUSDT and WIFUSDT. It reads exchange filters, mark prices, order book, klines and funding data; calculates EMA, RSI, MACD, ATR and VWAP on closed 5m/15m/1h/4h candles; and routes experimental LONG/SHORT signals to `src/strategy/futuresPaperTrading.js`.
+
+The simulator requires fresh bid/ask data and valid exchange quantity/notional filters. It models isolated collateral, fees, slippage, funding, stop loss, partial TP1, TP2, and approximate liquidation. Contract-specific maintenance-margin tiers and mark-price liquidation reconstruction are not fully modeled; liquidation values are research approximations.
+
+## Historical Futures backtest
+
+`src/strategy/futuresBacktest.js` is a separate deterministic USDⓈ-M Futures historical paper engine. It accepts OHLC candles, timestamped signals, funding rows and optional mark-price candles; it does not submit orders. `src/strategy/futuresHistoricalData.js` retrieves public contract candles, mark-price candles, funding settlements and active USDT perpetual exchange filters with pagination, deduplication and coverage checks, and rebuilds scanner signals from completed historical candles.
+
+- Signals are timestamped at a completed candle close; entry is no earlier than the next candle open, and that entry candle's OHLC is evaluated for exits.
+- Supports isolated-margin LONG and SHORT, with leverage clamped to 5x.
+- Position sizing uses an equity risk budget and available isolated collateral.
+- Models entry/exit fees, adverse slippage, spread proxy and funding settlements.
+- Intrabar ambiguity is handled conservatively: liquidation first, then stop, then target.
+- Includes return, drawdown, win rate, profit factor, expectancy, fees, funding and separate LONG/SHORT statistics.
+- Liquidation checks use mark-price candle OHLC when supplied and fail closed if supplied mark history does not cover contract candles.
+- Each symbol's signals are aligned to that symbol's own preceding closed candle, even if another symbol has missing timestamps.
+- Remaining positions are marked out at the final available close; the final equity-curve point reconciles to realized ending balance.
+- Run a prepared public-data simulation with `npm run backtest:futures -- --days=30` (optional `--symbols=BTCUSDT,ETHUSDT`, `--min-coverage=99.5`). For chronological out-of-sample folds use `npm run backtest:futures -- --days=90 --folds=3 --warmup-days=15`. The runner downloads warm-up history, calculates signals only from candles closed at each decision timestamp, applies exchange tick/lot/min-notional rules and prints a JSON report without writing files or placing orders. A manual GitHub Actions workflow can run the same job and retain the JSON report as a 30-day artifact.
+- Dashboard controls and chronological Futures walk-forward folds are not yet integrated.
+
+Input contract:
+- `candlesBySymbol`: symbol-to-array map with `openTime`, `closeTime`, `open`, `high`, `low`, `close`.
+- `signalsBySymbol`: symbol-to-array map with `signalCandleCloseTime`, `decision` (LONG/SHORT), and `tradePlan.stop` / `tradePlan.target2`.
+- `fundingBySymbol`: symbol-to-array map with `fundingTime`, `fundingRate`, optional `markPrice`.
+
+## Validation status and remaining gates
+
+1. Run the full test suite and production build on every change.
+2. Complete exchange contract metadata validation and test historical data coverage against real Binance public responses.
+3. Add contract-specific maintenance-margin brackets, tick/step/min-notional filters and further realistic gap/fill behavior.
+4. Validate the new chronological Futures walk-forward runner on multiple date windows and unseen out-of-sample reports, separately for LONG and SHORT; then add automated report artifacts to CI.
+5. Validate restart persistence, accounting invariants, stale-data fail-closed behavior and duplicate-event idempotency.
+6. Keep live execution absent unless a separate explicit product and safety decision is made.
+
+## Local validation
+
+- Node.js 22+
+- `npm install`
+- `npm test`
+- `npm run build`
+
+No private Binance API key is needed for this paper-only workflow. Never place credentials in source code, GitHub or chat.

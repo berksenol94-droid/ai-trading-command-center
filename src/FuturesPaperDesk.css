@@ -1,0 +1,42 @@
+.futures-desk { margin: 28px 0; }
+.futures-banner { display:flex; align-items:center; justify-content:space-between; gap:18px; padding:16px; border:1px solid rgba(75,213,189,.25); border-radius:12px; background:rgba(75,213,189,.06); }
+.futures-banner > div { display:grid; gap:5px; }
+.futures-banner strong { color:var(--text-primary,#f4f7fb); font-size:14px; }
+.futures-banner span { color:var(--text-muted,#9aa8b8); font-size:12px; line-height:1.5; }
+.futures-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin:16px 0; }
+.futures-metrics > div { display:grid; gap:7px; min-width:0; padding:14px; border:1px solid var(--border,rgba(255,255,255,.09)); border-radius:10px; background:var(--surface,rgba(255,255,255,.025)); }
+.futures-metrics small { color:var(--text-muted,#9aa8b8); font-size:10px; letter-spacing:.06em; }
+.futures-metrics strong { color:var(--text-primary,#f4f7fb); font-size:18px; overflow-wrap:anywhere; }
+.futures-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:12px; margin:16px 0; }
+.futures-toolbar label { color:var(--text-muted,#9aa8b8); font-size:12px; }
+.futures-toolbar select { min-width:130px; padding:9px 12px; color:var(--text-primary,#f4f7fb); background:var(--surface,rgba(255,255,255,.05)); border:1px solid var(--border,rgba(255,255,255,.12)); border-radius:8px; }
+.futures-price { font-size:18px; font-weight:700; color:var(--text-primary,#f4f7fb); }
+.futures-updated { color:var(--text-muted,#9aa8b8); font-size:11px; }
+.futures-order-actions { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:14px 0; }
+.futures-order-actions > span { flex-basis:100%; color:var(--text-muted,#9aa8b8); font-size:11px; }
+.futures-long { background:#16866f !important; }
+.futures-short { background:#a13e52 !important; }
+@media(max-width:640px) {
+ .futures-banner { align-items:flex-start; flex-direction:column; }
+ .futures-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .futures-metrics strong { font-size:15px; }
+ .futures-toolbar { align-items:flex-start; }
+ .futures-order-actions > button { flex:1; min-width:125px; }
+}
+
+/* Keep legacy Spot UI out of the active Futures-first dashboard. */
+.futures-primary-view > .hero,
+.futures-primary-view > .safety-strip,
+.futures-primary-view > .account-panel,
+.futures-primary-view > .section-block,
+.futures-primary-view > .signal-detail,
+.futures-primary-view > .backtest-panel,
+.futures-primary-view > .paper-panel,
+.futures-primary-view > .detail-layout,
+.futures-primary-view > .ai-panel,
+.futures-primary-view > .footer { display: none !important; }
+
+.futures-signals { display:grid; gap:7px; margin:10px 0 18px; }
+.futures-signal-row { display:grid; grid-template-columns:1.2fr .65fr .65fr 1.5fr; align-items:center; gap:10px; padding:10px 12px; border:1px solid var(--border,rgba(255,255,255,.09)); border-radius:9px; background:var(--surface,rgba(255,255,255,.025)); font-size:12px; }
+.futures-signal-row strong { color:var(--text-primary,#f4f7fb); }
+@media(max-width:640px) { .futures-signal-row { grid-template-columns:1fr 1fr; } }

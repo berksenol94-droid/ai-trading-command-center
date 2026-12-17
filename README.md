@@ -1,6 +1,20 @@
 # AI Trading Command Center
 
-Free-first, spot-only crypto market analysis and paper-trading research dashboard.
+Binance USDⓈ-M Futures paper-simulation research dashboard in active development. The Futures paper desk is the active target; legacy Spot research panels remain in the repository.
+
+## Active Futures direction
+
+- Binance USDⓈ-M Futures paper simulation only; no authenticated order execution.
+- LONG/SHORT, ISOLATED margin, default and hard-capped 5x leverage.
+- BTCUSDT, ETHUSDT, SOLUSDT and WIFUSDT scanner across closed 5m/15m/1h/4h candles.
+- Paper automation starts OFF and is forced OFF after reload.
+- A separate deterministic historical Futures backtest library supports next-candle entries, isolated collateral, fees, spread/slippage proxies, funding, mark-price liquidation checks and separate LONG/SHORT statistics.
+- Public historical contract/mark candles, funding and exchange filters are paginated/validated; closed-candle scanner signals are rebuilt without lookahead.
+- Run `npm run backtest:futures -- --days=30` for a JSON paper report, or `npm run backtest:futures -- --days=90 --folds=3 --warmup-days=15` for chronological out-of-sample folds. A manual GitHub Actions workflow can also produce a downloadable JSON report artifact.
+
+See `docs/FUTURES_PAPER_MODE.md` for exact scope, input contract, limitations and remaining validation gates.
+
+## Legacy Spot operating model (not the active target)
 
 ## Operating model
 

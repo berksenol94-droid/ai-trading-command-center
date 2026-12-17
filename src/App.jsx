@@ -6,6 +6,7 @@ import { createPaperState, getPaperMetrics, processPaperSnapshot, closePaperPosi
 import { parseSpotSymbolFilters } from "./strategy/spotFilters.js";
 import { runBacktest as runHistoricalBacktest, DAY_MS } from "./strategy/backtest.js";
 import { createLatestWriteQueue } from "./strategy/latestWriteQueue.js";
+import FuturesPaperDesk from "./FuturesPaperDesk.jsx";
 
 const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"];
 const BACKTEST_SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
@@ -300,14 +301,9 @@ function App() {
     paperRemoteWriter.current.enqueue(paperState);
   }, [paperState]);
   useEffect(() => {
-    loadMarket(); loadHealth(); loadIntelligence();
-    const marketTimer = window.setInterval(() => { loadMarket(); loadHealth(); }, 30000);
-    const intelligenceTimer = window.setInterval(() => { loadIntelligence(); }, 60000);
-    return () => {
-      window.clearInterval(marketTimer);
-      window.clearInterval(intelligenceTimer);
-    };
-  }, [loadMarket, loadHealth, loadIntelligence]);
+    // Futures Paper Desk owns the active market-data lifecycle.
+    // Legacy Spot panels remain in source for reference but are not polled or shown.
+  }, []);
   useEffect(() => {
     if (!snapshot?.symbols?.length || !intelligence?.symbols) return;
     const now = Date.now();
@@ -484,10 +480,11 @@ function App() {
   };
   const updatedAt = snapshot?.fetchedAt ? new Intl.DateTimeFormat("tr-TR", { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date(snapshot.fetchedAt)) : "—";
 
-  return <main className="app-shell">
+  return <main className="app-shell futures-primary-view">
     <header className="topbar"><div className="brand"><div className="brand-mark">A</div><div><div className="brand-name">TRADING COMMAND CENTER</div><div className="brand-subtitle">AI destekli piyasa analizi</div></div></div><div className="top-status"><span className="status-pill"><i className="pulse-dot" /> PUBLIC MARKET DATA</span><span className="status-pill paper-pill">PAPER MODE · LIVE OFF</span></div></header>
     <section className="hero"><div><div className="eyebrow">MARKET OVERVIEW / SPOT</div><h1>Piyasa Komuta Merkezi</h1><p>Kapanmış mumlardan oluşan public piyasa verisini izle, teknik görünümü incele ve Gemini’den bağımsız piyasa yorumu al.</p></div><div className="hero-actions"><div className="updated">Son veri alımı <strong>{updatedAt}</strong></div><button className="secondary-button" onClick={() => loadMarket(true)} disabled={refreshing}>{refreshing ? "Yenileniyor…" : "↻ Veriyi yenile"}</button></div></section>
     <section className="safety-strip"><div className="safety-icon">✓</div><div><strong>Güvenli test modu</strong><span>Piyasa analizi public verilerle çalışır. İsteğe bağlı eski Futures hesap paneli salt okunurdur; spot stratejinin parçası değildir. Uygulama gerçek emir, para transferi veya çekim yapmaz; paper işlemleri yalnızca sanal bakiyede çalışır.</span></div></section>
+    <FuturesPaperDesk />
     <section className="panel account-panel">
       <div className="section-heading"><div><div className="eyebrow">LEGACY FUTURES / PRIVATE READ-ONLY</div><h2>Eski Futures hesap görünümü (salt okunur)</h2></div><span className="status-pill paper-pill">EMİR GÖNDERME KAPALI</span></div>
       {!health?.binanceReadOnlyAccountConfigured ? <div className="notice">Binance hesap bağlantısı sunucu ortamında henüz yapılandırılmadı. API Key, Secret ve uygulama erişim anahtarı sunucunun gizli değişkenlerine eklenmeli.</div> : null}
