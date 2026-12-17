@@ -65,6 +65,8 @@ test("strict Futures wrapper runs a virtual LONG and applies funding and mark-pr
   });
   assert.equal(report.settings.marketType, "FUTURES");
   assert.equal(report.trades[0].exitReason, "LIQUIDATION");
+  assert.equal(report.trades[0].leverage, 5);
+  assert.ok(report.trades[0].initialMargin > 0);
   assert.ok(report.trades[0].liquidationPrice > 0);
   assert.ok(report.metrics.estimatedFundingPayments > 0);
 });
@@ -82,6 +84,9 @@ test("strict Futures wrapper validates leverage ceiling and funding order", () =
   assert.throws(() => runFuturesPaperBacktest({
     ...base, settings: { maxLeverage: 126 }
   }), /leverage or direction settings are invalid/);
+  assert.throws(() => runFuturesPaperBacktest({
+    ...base, settings: { maxLeverage: 5, targetLeverage: 6 }
+  }), /Futures leverage or liquidation assumptions are invalid/);
   assert.throws(() => runFuturesPaperBacktest({
     ...base,
     derivativesBySymbol: { BTCUSDT: { funding: [
