@@ -197,7 +197,7 @@ export function runBacktest({
 }) {
   const settings = { ...BACKTEST_DEFAULTS, ...overrides };
   const spotMode = settings.marketType === "SPOT";
-  if (spotMode && (settings.allowShort !== false || settings.maxLeverage !== 1)) {
+  if (spotMode && (settings.allowShort !== false || settings.maxLeverage !== 1 || settings.positionSizingMode === "FIXED_PER_POSITION_LEVERAGE")) {
     throw new Error("Spot backtest requires LONG-only and maxLeverage=1.");
   }
   if (!(settings.startingBalance > 0) || !(settings.riskPerTrade > 0) ||
@@ -513,6 +513,7 @@ export function runBacktest({
     strategyVersion: "0.1.0",
     period: { start: sharedTimes[0], end: finalTime, candlesPerSymbol: sharedTimes.length },
     settings: {
+      marketType: spotMode ? "SPOT" : "DERIVATIVES_RESEARCH",
       startingBalance: settings.startingBalance,
       riskPerTrade: settings.riskPerTrade,
       dailyLossLimit: settings.dailyLossLimit,
