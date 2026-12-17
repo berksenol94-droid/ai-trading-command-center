@@ -78,3 +78,13 @@ test("bearish RSI in bullish range does not add bullish points", () => {
   assert.equal(result.decision, "SHORT");
   assert.equal(result.score, -91);
 });
+
+
+test("WIFUSDT uses the same validated multi-timeframe paper scanner", () => {
+  const input = market(1);
+  input.symbol = "WIFUSDT";
+  const result = evaluateMarket(input);
+  assert.equal(result.symbol, "WIFUSDT");
+  assert.equal(result.decision, "LONG");
+  assert.equal(result.status, "EXPERIMENTAL_PAPER_SIGNAL");
+});

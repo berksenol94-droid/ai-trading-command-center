@@ -163,33 +163,45 @@ function openPosition(state, market, signal, now) {
     ? plan.stop < entryPrice && plan.target1 > entryPrice && plan.target2 > plan.target1
     : plan.stop > entryPrice && plan.target1 < entryPrice && plan.target2 < plan.target1;
   if (!Number.isFinite(entryPrice) || entryPrice <= 0 || !Number.isFinite(stopDistance) || stopDistance <= 0 || !validLevels) return;
+
   const metrics = getPaperMetrics(state);
   const riskBudget = metrics.equity * state.settings.riskPerTrade;
-  const riskQty = riskBudget / stopDistance;
+  const entryFill = isLong
+    ? entryPrice * (1 + state.settings.slippageRate)
+    : entryPrice * (1 - state.settings.slippageRate);
+  const stopFill = isLong
+    ? plan.stop * (1 - state.settings.slippageRate)
+    : plan.stop * (1 + state.settings.slippageRate);
+  const targetFill = isLong
+    ? plan.target2 * (1 - state.settings.slippageRate)
+    : plan.target2 * (1 + state.settings.slippageRate);
+  const entryFeePerUnit = Math.abs(entryFill) * state.settings.feeRate;
+  const stopFeePerUnit = Math.abs(stopFill) * state.settings.feeRate;
+  const targetFeePerUnit = Math.abs(targetFill) * state.settings.feeRate;
+  // Size by the full estimated loss per unit, including adverse entry/stop fills and both fees.
+  const estimatedRiskPerUnit = Math.abs(entryFill - stopFill) + entryFeePerUnit + stopFeePerUnit;
+  const estimatedRewardPerUnit = Math.abs(targetFill - entryFill) - entryFeePerUnit - targetFeePerUnit;
+  const netRewardRisk = estimatedRiskPerUnit > 0
+    ? estimatedRewardPerUnit / estimatedRiskPerUnit
+    : 0;
+  const riskQty = estimatedRiskPerUnit > 0 ? riskBudget / estimatedRiskPerUnit : 0;
+
   const usedNotional = state.positions.reduce((sum, position) =>
     sum + position.remainingQty * Number(position.lastPrice || position.entry), 0);
   const availableNotional = Math.max(0, metrics.equity * state.settings.maxLeverage - usedNotional);
-  const maxQty = availableNotional / entryPrice;
+  const maxQty = availableNotional / entryFill;
   const qty = Math.min(riskQty, maxQty);
   if (!Number.isFinite(qty) || qty <= 0) return;
-  const fill = side === "LONG"
-    ? entryPrice * (1 + state.settings.slippageRate)
-    : entryPrice * (1 - state.settings.slippageRate);
-  const notional = fill * qty;
+
+  const notional = entryFill * qty;
   const entryFee = notional * state.settings.feeRate;
-  const estimatedRisk = stopDistance + entryPrice * state.settings.feeRate + plan.stop * state.settings.feeRate
-    + entryPrice * state.settings.slippageRate + plan.stop * state.settings.slippageRate;
-  const rewardDistance = Math.abs(plan.target2 - entryPrice);
-  const estimatedReward = rewardDistance - entryPrice * state.settings.feeRate - plan.target2 * state.settings.feeRate
-    - entryPrice * state.settings.slippageRate - plan.target2 * state.settings.slippageRate;
-  const netRewardRisk = estimatedRisk > 0 ? estimatedReward / estimatedRisk : 0;
   if (notional > metrics.equity * state.settings.maxLeverage || entryFee >= state.balance
     || netRewardRisk < state.settings.minNetRewardRisk) return;
   const id = cryptoId();
   const trade = {
     id, symbol: market.symbol, side, status: "OPEN",
     openedAt: new Date(now).toISOString(),
-    entryPrice: round(fill, 8), initialQty: round(qty, 10),
+    entryPrice: round(entryFill, 8), initialQty: round(qty, 10),
     notional: round(notional, 4), leverage: round(notional / metrics.equity, 3),
     stop: round(plan.stop, 8), target1: round(plan.target1, 8), target2: round(plan.target2, 8),
     riskBudget: round(riskBudget, 4), entryFee: round(entryFee, 6), netRewardRisk: round(netRewardRisk, 3),
@@ -200,14 +212,14 @@ function openPosition(state, market, signal, now) {
   state.balance -= entryFee;
   state.positions.push({
     id, tradeId: id, symbol: market.symbol, side,
-    entry: fill, initialQty: qty, remainingQty: qty,
+    entry: entryFill, initialQty: qty, remainingQty: qty,
     stop: plan.stop, target1: plan.target1, target2: plan.target2,
     target1Done: false, lastPrice: entryPrice,
     lastCandleTime: getLastCandle(market)?.closeTime ?? 0,
     netPnl: -entryFee, openedAt: trade.openedAt
   });
   state.trades.unshift(trade);
-  recordEvent(state, "ENTRY", market.symbol + " " + side + " paper pozisyon açıldı.", { symbol: market.symbol, qty: round(qty, 10), entry: round(fill, 8), riskBudget: round(riskBudget, 4) });
+  recordEvent(state, "ENTRY", market.symbol + " " + side + " paper pozisyon açıldı.", { symbol: market.symbol, qty: round(qty, 10), entry: round(entryFill, 8), riskBudget: round(riskBudget, 4) });
 }
 
 export function processPaperSnapshot(previousState, markets, signals, now = Date.now()) {
