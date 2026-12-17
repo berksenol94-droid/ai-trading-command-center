@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   createFuturesPaperState, estimateFuturesLiquidationPrice, calculateFuturesPnl,
-  openFuturesPaperPosition, closeFuturesPaperPosition, markFuturesPaperPositions,
+  openFuturesPaperPosition, closeFuturesPaperPosition, markFuturesPaperPositions, applyFuturesFunding,
   getFuturesPaperMetrics
 } from "./futuresPaper.js";
 
