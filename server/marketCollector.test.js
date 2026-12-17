@@ -20,7 +20,8 @@ test("collector persists only valid closed Spot candles", async () => {
         row(NOW - 600_000, NOW - 300_001),
         row(NOW - 300_000, NOW - 1),
         row(NOW, NOW + 299_999),
-        row(NOW - 900_000, NOW - 600_001, "-1")
+        row(NOW - 900_000, NOW - 600_001, "-1"),
+        row(NOW - 1_200_000, NOW - 1_199_000)
       ]
     }),
     logger: { warn() {} }
