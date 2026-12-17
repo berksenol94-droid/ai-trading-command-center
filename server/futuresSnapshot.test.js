@@ -19,7 +19,7 @@ test("builds Futures snapshot from closed contract candles and mark/funding cont
   const snapshot = await buildFuturesMarketSnapshot({
     now: () => NOW,
     fetchImpl: async (url) => {
-      if (url.pathname.endsWith("/markPriceKlines")) {
+      if (url.pathname.endsWith("/exchangeInfo")) {\n        return { ok: true, json: async () => ({ symbols: ["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"].map((symbol) => ({\n          symbol, contractType: "PERPETUAL", status: "TRADING", filters: [\n            { filterType: "MARKET_LOT_SIZE", minQty: "0.001", maxQty: "100000", stepSize: "0.001" },\n            { filterType: "MIN_NOTIONAL", notional: "5" },\n            { filterType: "PRICE_FILTER", tickSize: "0.01" }\n          ]\n        })) }) };\n      }\n      if (url.pathname.endsWith("/markPriceKlines")) {
         return { ok: true, json: async () => rowsFor("5m") };
       }
       if (url.pathname.endsWith("/fundingRate")) {
@@ -42,7 +42,7 @@ test("builds Futures snapshot from closed contract candles and mark/funding cont
   assert.equal(snapshot.safety.mode, "PAPER_ONLY");
   assert.equal(snapshot.safety.realOrdersEnabled, false);
   assert.equal(snapshot.symbols.length, 4);
-  assert.equal(snapshot.symbols[0].markPrice, 101);
+  assert.equal(snapshot.symbols[0].markPrice, 101);\n  assert.equal(snapshot.symbols[0].filters.stepSize, 0.001);\n  assert.equal(snapshot.symbols[0].filters.minNotional, 5);
   assert.equal(snapshot.symbols[0].fundingRate, 0.0001);
   assert.equal(snapshot.symbols[0].markCandles.length, 60);
   assert.equal(snapshot.symbols[0].funding.length, 1);
@@ -53,7 +53,7 @@ test("fails closed when any Futures timeframe feed is unavailable", async () => 
   await assert.rejects(() => buildFuturesMarketSnapshot({
     now: () => NOW,
     fetchImpl: async (url) => {
-      if (url.searchParams.get("interval") === "4h" && url.searchParams.get("symbol") === "WIFUSDT") {
+      if (url.pathname.endsWith("/exchangeInfo")) {\n        return { ok: true, json: async () => ({ symbols: ["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"].map((symbol) => ({ symbol, contractType: "PERPETUAL", status: "TRADING", filters: [\n          { filterType: "MARKET_LOT_SIZE", minQty: "0.001", maxQty: "100000", stepSize: "0.001" },\n          { filterType: "MIN_NOTIONAL", notional: "5" }, { filterType: "PRICE_FILTER", tickSize: "0.01" }\n        ] })) }) };\n      }\n      if (url.searchParams.get("interval") === "4h" && url.searchParams.get("symbol") === "WIFUSDT") {
         throw new Error("temporary outage");
       }
       if (url.pathname.endsWith("/markPriceKlines")) {
