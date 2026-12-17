@@ -25,7 +25,7 @@ test("buy-and-hold benchmark uses equal allocation and charges matching two-side
   assert.equal(result.feeRate, 0.0004);
   assert.equal(result.spreadRate, 0.0002);
   assert.equal(result.slippageRate, 0.0002);
-  assert.equal(result.executionCostRate, 0.0003);
+  assert.ok(Math.abs(result.executionCostRate - 0.0003) < 1e-12);
 });
 
 test("buy-and-hold benchmark rejects incomplete symbol histories", () => {
