@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { calculateIndicators } from "../server/indicators.js";
 import { evaluateMarket } from "./strategy/scanner.js";
 import { analyzeDailyStructure } from "./strategy/dailyStructure.js";
-import { createPaperState, getPaperMetrics, processPaperSnapshot, closePaperPosition } from "./strategy/paperTrading.js";
+import { createFuturesPaperState, getFuturesPaperMetrics, processFuturesPaperSnapshot, closeFuturesPaperPosition } from "./strategy/futuresPaperTrading.js";
 import { parseSpotSymbolFilters } from "./strategy/spotFilters.js";
 import { runBacktest as runHistoricalBacktest, DAY_MS } from "./strategy/backtest.js";
 import { createLatestWriteQueue } from "./strategy/latestWriteQueue.js";
@@ -145,8 +145,8 @@ function App() {
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState("");
   const [paperState, setPaperState] = useState(() => {
-    try { const saved = localStorage.getItem("ai-trading-paper-spot-v2"); return saved ? JSON.parse(saved) : createPaperState(); }
-    catch { return createPaperState(); }
+    try { const saved = localStorage.getItem("ai-trading-paper-futures-v1"); return saved ? JSON.parse(saved) : createFuturesPaperState(); }
+    catch { return createFuturesPaperState(); }
   });
   const [paperStorageError, setPaperStorageError] = useState("");
   const [paperRemoteStatus, setPaperRemoteStatus] = useState("LOCAL_ONLY");
@@ -180,55 +180,21 @@ function App() {
   const loadMarket = useCallback(async () => {
     setRefreshing(true);
     try {
-      const timeframes = ["5m", "15m", "1h", "4h", "1d"];
-      const exchangeFiltersBySymbol = await fetchBinanceSpotFilters().catch(() => ({}));
-      const symbols = await Promise.all(SYMBOLS.map(async (symbol) => {
-        const [frames, binanceBook] = await Promise.all([
-          Promise.all(timeframes.map(async (interval) => {
-          const url = new URL("https://data-api.binance.vision/api/v3/klines");
-          url.searchParams.set("symbol", symbol);
-          url.searchParams.set("interval", interval);
-          url.searchParams.set("limit", "160");
-          const response = await fetch(url);
-          if (!response.ok) throw new Error("Binance " + symbol + " " + interval + " HTTP " + response.status);
-          const rows = await response.json();
-          if (!Array.isArray(rows)) throw new Error("Binance mum verisi beklenen formatta değil.");
-          const now = Date.now();
-          const candles = rows.map((row) => ({
-            openTime: Number(row[0]), open: Number(row[1]), high: Number(row[2]),
-            low: Number(row[3]), close: Number(row[4]), volume: Number(row[5]), closeTime: Number(row[6])
-          })).filter((c) => Object.values(c).every(Number.isFinite) && c.open > 0 && c.high >= c.low && c.close > 0 && c.closeTime < now);
-          if (candles.length < 55) throw new Error("Yetersiz kapanmış mum: " + symbol + " " + interval);
-          return [interval, { indicators: calculateIndicators(candles), candles: candles.slice(-60) }];
-          })),
-          fetchBinanceDepthSnapshot(symbol).catch(() => null)
-        ]);
-        const framesByTime = Object.fromEntries(frames);
-        const trend = (frame) => frame.ema20 == null || frame.ema50 == null ? "UNKNOWN" : frame.ema20 > frame.ema50 ? "UP" : frame.ema20 < frame.ema50 ? "DOWN" : "FLAT";
-        return {
-          symbol,
-          price: framesByTime["5m"].indicators.price,
-          trend1h: trend(framesByTime["1h"].indicators),
-          trend4h: trend(framesByTime["4h"].indicators),
-          indicators: framesByTime["15m"].indicators,
-          candles: framesByTime["5m"].candles,
-          binanceBook,
-          exchangeFilters: exchangeFiltersBySymbol[symbol] || null,
-          dailyAnalysis: analyzeDailyStructure(framesByTime["1d"].candles),
-          dailyCandles: framesByTime["1d"].candles,
-          timeframes: Object.fromEntries(timeframes.filter((tf) => tf !== "1d").map((tf) => [tf, framesByTime[tf].indicators]))
-        };
+      const response = await fetch("/api/futures/market", { cache: "no-store" });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.message || "Binance USD-M Futures verisi alınamadı.");
+      if (payload.market !== "BINANCE_USDM_FUTURES" || !Array.isArray(payload.symbols)) {
+        throw new Error("Futures market snapshot formatı geçersiz.");
+      }
+      const symbols = payload.symbols.map((market) => ({
+        ...market,
+        dailyAnalysis: analyzeDailyStructure(market.dailyCandles || [])
       }));
       const nextSignals = symbols.map((market) => evaluateMarket(market));
-      setPaperState((previous) => processPaperSnapshot(previous, symbols, nextSignals, Date.now()));
-      setSnapshot({
-        source: "Binance Spot public market data (browser connection, closed candles)",
-        fetchedAt: new Date().toISOString(),
-        symbols,
-        safety: { mode: "PAPER_ONLY", privateAccountData: false, realOrdersEnabled: false }
-      });
+      setPaperState((previous) => processFuturesPaperSnapshot(previous, symbols, nextSignals, Date.now()));
+      setSnapshot({ ...payload, symbols });
       setError("");
-    } catch (err) { setError(err.message || "Binance public veri bağlantısı başarısız."); }
+    } catch (err) { setError(err.message || "Binance Futures public veri bağlantısı başarısız."); }
     finally { setLoading(false); setRefreshing(false); }
   }, []);
   const loadHealth = useCallback(async () => {
@@ -373,9 +339,9 @@ function App() {
   const selected = snapshot?.symbols?.find((item) => item.symbol === selectedSymbol);
   const radarResults = useMemo(() => (snapshot?.symbols || []).map((market) => evaluateMarket(market)), [snapshot]);
   const selectedSignal = radarResults.find((item) => item.symbol === selectedSymbol);
-  const paperPrices = Object.fromEntries((snapshot?.symbols || []).map((market) => [market.symbol, market.price]));
-  const paperMetrics = getPaperMetrics(paperState, paperPrices);
-  const latestPaperRescan = paperState.events?.find((event) => event.type === "RESCAN") || null;
+  const paperPrices = Object.fromEntries((snapshot?.symbols || []).map((market) => [market.symbol, market.markPrice ?? market.price]));
+  const paperMetrics = getFuturesPaperMetrics(paperState, paperPrices);
+  const latestFundingEvent = paperState.events?.find((event) => event.type === "FUNDING") || null;
   const connectPaperStorage = async () => {
     const accessToken = window.prompt("Sunucu PAPER_STORE_ACCESS_TOKEN değerini gir. Bu değer yalnızca bu istekte kullanılır ve tarayıcıya kaydedilmez:");
     if (!accessToken) return;
@@ -392,7 +358,7 @@ function App() {
       if (!loaded.ok) throw new Error("Sunucudaki Paper Trading kaydı okunamadı.");
       const payload = await loaded.json();
       if (payload.state) {
-        if (payload.state.mode !== "PAPER_ONLY" || !Array.isArray(payload.state.positions) || !Array.isArray(payload.state.trades) || !Array.isArray(payload.state.events)) {
+        if (payload.state.mode !== "PAPER_ONLY" || payload.state.marketType !== "FUTURES" || !Array.isArray(payload.state.positions) || !Array.isArray(payload.state.trades) || !Array.isArray(payload.state.events)) {
           throw new Error("Sunucudaki kayıt geçerli PAPER_ONLY formatında değil.");
         }
         setPaperState(payload.state);
@@ -420,7 +386,7 @@ function App() {
     setPaperRemoteStatus("LOCAL_ONLY");
   };
   const togglePaper = () => setPaperState((previous) => ({ ...previous, enabled: !previous.enabled }));
-  const resetPaper = () => { if (window.confirm("Sanal bakiye, açık pozisyonlar ve işlem geçmişi sıfırlansın mı?")) setPaperState(createPaperState()); };
+  const resetPaper = () => { if (window.confirm("Sanal Futures bakiye, açık pozisyonlar ve işlem geçmişi sıfırlansın mı?")) setPaperState(createFuturesPaperState()); };
   const executeHistoricalBacktest = async () => {
     setBacktestLoading(true); setBacktestError(""); setBacktestResult(null); setDerivativesBacktestResult(null);
     try {
@@ -676,15 +642,15 @@ function App() {
         <Metric label="GETİRİ" value={currency(paperMetrics.returnPct, 2) + "%"} />
         <Metric label="DRAWDOWN" value={currency(paperMetrics.drawdownPct, 2) + "%"} />
         <Metric label="KAPANAN İŞLEM" value={String(paperMetrics.closedTrades)} />
-        <Metric label="KAZANMA ORANI" value={currency(paperMetrics.winRate, 1) + "%"} />
+        <Metric label="KAZANMA ORANI" value={currency(paperMetrics.winRatePct, 1) + "%"} />
       </div>
       <div className="paper-subheading"><strong>Açık sanal pozisyonlar</strong><span>{paperState.positions.length} / {Math.min(2, paperState.settings.maxOpenPositions)}</span></div>
       {paperState.positions.length ? <div className="paper-position-list">{paperState.positions.map((position) => {
-        const mark = paperPrices[position.symbol] || position.lastPrice;
+        const mark = paperPrices[position.symbol] || position.lastMarkPrice;
         const move = (mark - position.entry) * (position.side === "LONG" ? 1 : -1) * position.remainingQty;
         return <div className="paper-position" key={position.id}><div><strong>{position.symbol} · {position.side}</strong><small>{position.target1Done ? "TP1 alındı · stop girişte" : "İlk hedef bekleniyor"}</small></div><div><small>Giriş / Son</small><b>{currency(position.entry, 2)} / {currency(mark, 2)}</b></div><div><small>Kalan miktar</small><b>{currency(position.remainingQty, 5)}</b></div><div><small>Açık PnL</small><b className={move >= 0 ? "positive" : "negative"}>{move >= 0 ? "+" : ""}{currency(move, 3)} USDT</b></div><button className="secondary-button close-position" onClick={() => setPaperState((previous) => closePaperPosition(previous, position.symbol, paperPrices[position.symbol] || position.lastPrice))}>Pozisyonu kapat</button></div>;
       })}</div> : <div className="empty-state paper-empty">Açık sanal pozisyon yok. Otomatik paper motorunu açarsan teyitli sinyallerde sanal işlemler başlar.</div>}
-      {latestPaperRescan && <div className="paper-safety-note"><strong>Sonraki fırsat takibi:</strong> {latestPaperRescan.message} Son çıkış: {latestPaperRescan.exitReason} · {latestPaperRescan.referencePrice ? currency(latestPaperRescan.referencePrice, 2) : "—"} USDT. Yeni giriş, yeni kapanmış mumda tekrar teyit edilir.</div>}
+      {latestFundingEvent && <div className="paper-safety-note"><strong>Son funding kaydı:</strong> {latestFundingEvent.symbol} · {currency(latestFundingEvent.fundingRate, 5)} · {currency(latestFundingEvent.payment, 4)} USDT.</div>}
       <div className="paper-subheading"><strong>İşlem günlüğü</strong><span>Son 10 kayıt</span></div>
       {paperState.trades.length ? <div className="paper-table-wrap"><table className="paper-table"><thead><tr><th>Varlık</th><th>Yön</th><th>Giriş</th><th>Çıkış</th><th>Net PnL</th><th>Durum</th></tr></thead><tbody>{paperState.trades.slice(0,10).map((trade) => <tr key={trade.id}><td>{trade.symbol}</td><td>{trade.side}</td><td>{currency(trade.entryPrice,2)}</td><td>{trade.exitPrice ? currency(trade.exitPrice,2) : "—"}</td><td className={trade.netPnl >= 0 ? "positive" : "negative"}>{trade.netPnl >= 0 ? "+" : ""}{currency(trade.netPnl,3)}</td><td>{trade.status === "OPEN" ? "Açık" : trade.exitReason || "Kapalı"}</td></tr>)}</tbody></table></div> : <div className="empty-state paper-empty">Henüz paper işlem kaydı yok.</div>}
       <div className="paper-safety-note">Risk varsayılanları: işlem başına %0,5 özkaynak riski · günlük %1,5 kayıp kilidi · kaldıraç yok · yalnızca nakit karşılığı LONG spot · giriş/çıkış komisyonu ve kayma varsayımı. Motor tarayıcı açıkken 30 saniyede bir piyasayı yeniden tarar; strateji yalnızca yeni kapanmış mumla sinyalini günceller. TP/STOP sonrası aynı mumda tekrar giriş yapmaz, sonraki yeni mumda LONG/SHORT fırsatlarını yeniden sıralar. Bu henüz 7/24 sunucu botu değildir.</div>
@@ -706,7 +672,7 @@ function App() {
       {aiError && <div className="alert error-alert">{aiError}</div>}
       {analysis && <div className="analysis-result"><div className="analysis-meta">MODEL: {analysis.model} <span>·</span> {new Date(analysis.generatedAt).toLocaleString("tr-TR")}</div><div className="analysis-text">{analysis.commentary}</div><div className="analysis-footnote">Bu çıktı yalnızca piyasa yorumu niteliğindedir. Otomatik veya gerçek emir yetkisi yoktur.</div></div>}
     </section>
-    <footer className="footer"><span>AI TRADING COMMAND CENTER <b>v0.5.0</b></span><span>Paper simulation only · No live execution</span></footer>
+    <footer className="footer"><span>AI TRADING COMMAND CENTER <b>v0.6.0</b></span><span>Paper simulation only · No live execution</span></footer>
   </main>;
 }
 export default App;
