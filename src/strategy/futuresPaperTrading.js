@@ -275,9 +275,18 @@ function openPosition(state, market, signal, now) {
   const riskQuantity = riskBudget / riskPerUnit;
   const maxNotional = Math.min(metrics.equity * state.settings.maxLeverage,
     state.balance * leverage);
-  const quantity = Math.min(riskQuantity, maxNotional / entryFill);
-  if (!(quantity > 0) || !finite(quantity)) return;
+  const rawQuantity = Math.min(riskQuantity, maxNotional / entryFill);
+  const filters = market.filters;
+  if (!filters || ![filters.minQty, filters.maxQty, filters.stepSize, filters.minNotional]
+    .every(finite) || filters.minQty <= 0 || filters.maxQty < filters.minQty ||
+    filters.stepSize <= 0 || filters.minNotional <= 0) return;
+  // Floor to the exchange's MARKET_LOT_SIZE step; never round risk upward.
+  const steps = Math.floor((rawQuantity + filters.stepSize * 1e-10) / filters.stepSize);
+  const quantity = round(steps * filters.stepSize, 12);
+  if (!(quantity >= filters.minQty) || quantity > filters.maxQty ||
+      !finite(quantity)) return;
   const notional = entryFill * quantity;
+  if (notional < filters.minNotional) return;
   const margin = notional / leverage;
   const entryFee = notional * state.settings.feeRate;
   if (margin + entryFee > state.balance) return;
