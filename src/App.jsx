@@ -151,6 +151,7 @@ function App() {
   const [paperRemoteStatus, setPaperRemoteStatus] = useState("LOCAL_ONLY");
   const paperRemoteReady = useRef(false);
   const paperRemoteSaving = useRef(false);
+  const paperRemotePendingState = useRef(null);
   const [backtestLoading, setBacktestLoading] = useState(false);
   const [backtestError, setBacktestError] = useState("");
   const [backtestResult, setBacktestResult] = useState(null);
@@ -281,18 +282,33 @@ function App() {
     try { localStorage.setItem("ai-trading-paper-spot-v2", JSON.stringify(paperState)); setPaperStorageError(""); }
     catch { setPaperStorageError("Tarayıcı depolaması kullanılamıyor. Güvenlik için yeni paper işlemleri devre dışı bırakılmalıdır."); }
     if (!paperRemoteReady.current) return;
+
+    // Keep only the newest unsent snapshot; serialize writes so rapid state updates cannot be lost.
+    paperRemotePendingState.current = paperState;
     if (paperRemoteSaving.current) return;
     paperRemoteSaving.current = true;
-    fetch("/api/paper/state", {
-      method: "PUT", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
-      body: JSON.stringify({ state: paperState })
-    }).then((response) => {
-      if (!response.ok) throw new Error("Sunucu Paper Trading kaydı güncellenemedi.");
-      setPaperRemoteStatus("CONNECTED");
-    }).catch((err) => {
-      setPaperRemoteStatus("ERROR");
-      setPaperStorageError(err.message || "Sunucu Paper Trading kaydı güncellenemedi.");
-    }).finally(() => { paperRemoteSaving.current = false; });
+
+    const flushPaperState = async () => {
+      try {
+        while (paperRemoteReady.current && paperRemotePendingState.current) {
+          const nextState = paperRemotePendingState.current;
+          paperRemotePendingState.current = null;
+          const response = await fetch("/api/paper/state", {
+            method: "PUT", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
+            body: JSON.stringify({ state: nextState })
+          });
+          if (!response.ok) throw new Error("Sunucu Paper Trading kaydı güncellenemedi.");
+        }
+        if (paperRemoteReady.current) setPaperRemoteStatus("CONNECTED");
+      } catch (err) {
+        paperRemotePendingState.current = null;
+        setPaperRemoteStatus("ERROR");
+        setPaperStorageError(err.message || "Sunucu Paper Trading kaydı güncellenemedi.");
+      } finally {
+        paperRemoteSaving.current = false;
+      }
+    };
+    flushPaperState();
   }, [paperState]);
   useEffect(() => {
     loadMarket(); loadHealth(); loadIntelligence();
