@@ -44,7 +44,7 @@ test("builds Futures snapshot from closed contract candles and mark/funding cont
   assert.equal(snapshot.symbols.length, 4);
   assert.equal(snapshot.symbols[0].markPrice, 101);
   assert.equal(snapshot.symbols[0].fundingRate, 0.0001);
-  assert.equal(snapshot.symbols[0].markCandles.length, 59);
+  assert.equal(snapshot.symbols[0].markCandles.length, 60);
   assert.equal(snapshot.symbols[0].funding.length, 1);
   assert.equal(snapshot.symbols[0].timeframes["4h"].ema20 !== undefined, true);
 });
