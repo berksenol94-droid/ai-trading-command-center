@@ -214,7 +214,7 @@ export function runFuturesBacktest({
 
     // Entry signals are looked up using the previous candle's close timestamp.
     // The current candle open is the earliest permissible fill.
-    if (!dailyLocked && i > 0) {
+    if (!dailyLocked) {
       for (const symbol of symbols) {
         const bar = currentBars[symbol];
         if (!bar) continue;
