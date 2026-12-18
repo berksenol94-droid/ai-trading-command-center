@@ -47,7 +47,7 @@ async function fetchFuturesMarkets() {
       const [premium, depth, fundingRows, ...frameRows] = await Promise.all([
         getJson("/fapi/v1/premiumIndex?symbol=" + symbol),
         getJson("/fapi/v1/depth?symbol=" + symbol + "&limit=5"),
-        getJson("/fapi/v1/fundingRate?symbol=" + symbol + "&limit=1"),
+        getJson("/fapi/v1/fundingRate?symbol=" + symbol + "&limit=1000"),
         ...TIMEFRAMES.map((interval) => getJson("/fapi/v1/klines?symbol=" + symbol + "&interval=" + interval + "&limit=160"))
       ]);
       const now = Date.now();
@@ -84,6 +84,11 @@ async function fetchFuturesMarkets() {
         symbol, markPrice,
         fundingRate: Number(latestFunding.fundingRate),
         fundingTime: Number(latestFunding.fundingTime),
+        fundingHistory: fundingRows.map((row) => ({
+          fundingTime: Number(row.fundingTime),
+          fundingRate: Number(row.fundingRate),
+          markPrice: Number(row.markPrice)
+        })).filter((row) => Number.isFinite(row.fundingTime) && Number.isFinite(row.fundingRate)),
         book: { bestBid, bestAsk, observedAt: now },
         lastClosedCandle,
         timeframes: signalMarket.timeframes,
