@@ -54,8 +54,14 @@ test("paper store initializes schema once and persists only PAPER_ONLY state", a
 
 test("paper event writes are idempotent and bounded", async () => {
   const inserts = [];
+  const persistedIds = new Set();
   const store = createPaperStore({ async query(sql, params) {
-    if (sql.startsWith("INSERT INTO paper_events")) { inserts.push(params); return { rowCount: 1, rows: [] }; }
+    if (sql.startsWith("INSERT INTO paper_events")) {
+      inserts.push(params);
+      const isNew = !persistedIds.has(params[0]);
+      persistedIds.add(params[0]);
+      return { rowCount: isNew ? 1 : 0, rows: [] };
+    }
     return { rowCount: 0, rows: [] };
   }});
   const count = await store.appendEvents([
@@ -63,6 +69,7 @@ test("paper event writes are idempotent and bounded", async () => {
     { id: "evt-1", type: "OPEN", symbol: "BTCUSDT" },
     { type: "INVALID" }
   ]);
-  assert.equal(count, 2);
-  assert.equal(inserts.length, 2);
+  assert.equal(count, 1, "duplicate event IDs must not be counted as new inserts");
+  assert.equal(inserts.length, 2, "both valid attempts should reach the database");
+  assert.equal(persistedIds.size, 1, "only one event ID should be persisted");
 });
