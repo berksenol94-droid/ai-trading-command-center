@@ -91,15 +91,19 @@ test("paper snapshot can open both directions only while manually enabled", () =
   assert.equal(opened.positions[0].side, "SHORT");
 });
 
-test("liquidation closes the isolated position without touching free balance beyond its margin", () => {
+test("liquidation executes from the observed mark price and caps isolated loss at allocated collateral", () => {
   const state = createFuturesPaperState({ startingBalance: 100 });
   const opened = openFuturesPaperPosition(state, market(), signal("LONG"), NOW);
-  const beforeFree = opened.freeBalance;
+  const position = opened.positions[0];
+  const maxAllocatedLoss = position.initialMargin + position.entryFee;
   const stressed = { ...market("BTCUSDT", 60), book: { bestBid: 59.9, bestAsk: 60.1, observedAt: NOW + 1_000 } };
   const closed = processFuturesPaperSnapshot(opened, [stressed], [], NOW + 1_000);
   assert.equal(closed.positions.length, 0);
-  assert.ok(closed.freeBalance >= beforeFree);
   assert.equal(closed.trades[0].exitReason, "LIQUIDATION");
+  assert.equal(closed.trades[0].liquidationMarkPrice, 60);
+  assert.ok(closed.trades[0].exitPrice < 60);
+  assert.ok(closed.trades[0].netPnl >= -maxAllocatedLoss - 1e-6);
+  assert.ok(closed.freeBalance >= 100 - maxAllocatedLoss - 1e-6);
 });
 
 test("funding settlement is charged to LONG and credited to SHORT isolated wallets", () => {
