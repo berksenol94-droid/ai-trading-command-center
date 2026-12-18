@@ -1,11 +1,12 @@
-name: Historical Paper Backtest
+name: Futures Historical Paper Backtest (30-day)
 
 on:
   push:
     branches: [main]
     paths:
-      - "src/strategy/backtest.js"
-      - "scripts/run-historical-backtest.js"
+      - "src/strategy/futuresBacktest.js"
+      - "src/strategy/futuresHistoricalData.js"
+      - "scripts/run-futures-backtest.js"
       - ".github/workflows/historical-backtest.yml"
   workflow_dispatch:
 
@@ -13,10 +14,10 @@ permissions:
   contents: read
 
 jobs:
-  historical-backtest:
-    name: Run 30-day BTC ETH SOL paper backtest
+  futures-historical-backtest:
+    name: Run 30-day USDⓈ-M Futures paper backtest
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -24,12 +25,21 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Download Binance public futures candles and simulate
-        run: node scripts/run-historical-backtest.js
-      - name: Save full backtest report
+      - name: Install dependencies
+        run: npm install
+      - name: Download public Futures history and simulate
+        run: >-
+          npm run backtest:futures --
+          --days=30
+          --folds=1
+          --warmup-days=15
+          --symbols=BTCUSDT,ETHUSDT,SOLUSDT
+          --min-coverage=99.5
+          > futures-historical-backtest-report.json
+      - name: Save full Futures backtest report
         uses: actions/upload-artifact@v4
         with:
-          name: historical-paper-backtest-report
-          path: historical-backtest-report.json
+          name: futures-historical-paper-backtest-report
+          path: futures-historical-backtest-report.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
