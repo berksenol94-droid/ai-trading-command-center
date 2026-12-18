@@ -65,6 +65,8 @@ test("opens a virtual SHORT and places liquidation above entry", () => {
   assert.equal(opened.positions.length, 1);
   assert.equal(opened.positions[0].side, "SHORT");
   assert.ok(opened.positions[0].liquidationPrice > opened.positions[0].entryPrice);
+  assert.equal(opened.positions[0].liquidationEstimateType, "FIXED_MMR_APPROXIMATION");
+  assert.equal(opened.trades[0].maintenanceMarginRateUsed, FUTURES_PAPER_DEFAULTS.maintenanceMarginRate);
 });
 
 test("leverage is clamped to a maximum of 5x", () => {
