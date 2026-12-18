@@ -230,6 +230,30 @@ test("debits isolated margin for funding only when the virtual Futures wallet is
   ));
 });
 
+test("liquidates immediately when a funding debit pushes isolated collateral below maintenance margin", () => {
+  const state = createFuturesPaperState({ startingBalance: 100, leverage: 5, maxLeverage: 5 });
+  state.enabled = true;
+  const opened = processFuturesPaperSnapshot(state, [market()], [longSignal()], NOW);
+  assert.equal(opened.positions.length, 1);
+  const isolatedMargin = opened.positions[0].margin;
+  const starved = { ...opened, balance: 0 };
+  const nextTime = NOW + 15 * 60 * 1000;
+  const nextMarket = market({ time: nextTime, markPrice: 100 });
+  nextMarket.funding = [{
+    symbol: "BTCUSDT", fundingTime: NOW + 5 * 60 * 1000,
+    fundingRate: 1, markPrice: 100, source: "BINANCE_USDM_FUTURES"
+  }];
+  const settled = processFuturesPaperSnapshot(starved, [nextMarket], [], nextTime);
+  assert.equal(settled.positions.length, 0);
+  assert.equal(settled.trades[0].status, "CLOSED");
+  assert.equal(settled.trades[0].exitReason, "LIQUIDATION");
+  const funding = settled.events.find((event) => event.type === "FUNDING");
+  assert.ok(funding.marginDebit > isolatedMargin);
+  assert.ok(settled.events.some((event) =>
+    event.type === "EXIT" && event.message.includes("LIQUIDATION")
+  ));
+});
+
 test("settles funding direction correctly for SHORT: positive rates credit and negative rates debit the paper wallet", () => {
   const state = createFuturesPaperState({ startingBalance: 100, leverage: 5, maxLeverage: 5 });
   state.enabled = true;
