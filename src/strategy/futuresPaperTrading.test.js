@@ -16,6 +16,7 @@ function market(symbol = "BTCUSDT", price = 100) {
   return {
     symbol,
     markPrice: price,
+    markPriceObservedAt: NOW,
     book: { bestBid: price - 0.1, bestAsk: price + 0.1, observedAt: NOW },
     exchangeFilters: filters,
     fundingRate: 0,
@@ -67,6 +68,13 @@ test("leverage is clamped to a maximum of 5x", () => {
   const state = createFuturesPaperState({ leverage: 25, maxLeverage: 20 });
   assert.equal(state.settings.leverage, 5);
   assert.equal(state.settings.maxLeverage, 5);
+});
+
+test("rejects stale mark prices independently of a fresh order book", () => {
+  const state = createFuturesPaperState();
+  const staleMark = market();
+  staleMark.markPriceObservedAt = NOW - 120_000;
+  assert.equal(openFuturesPaperPosition(state, staleMark, signal(), NOW).positions.length, 0);
 });
 
 test("rejects stale books, invalid filters and unsafe stop geometry", () => {
