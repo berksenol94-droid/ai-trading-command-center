@@ -233,6 +233,15 @@ export function closeFuturesPaperPosition(stateInput, positionId, exitPrice, rea
   return state;
 }
 
+export function closeFuturesPaperPositionFromMarket(stateInput, positionId, market, now = Date.now()) {
+  const position = stateInput.positions.find((item) => item.id === positionId);
+  if (!position || market?.symbol !== position.symbol ||
+      !validMarket(market, now, stateInput.settings.maxDataAgeMs)) {
+    return structuredClone(stateInput);
+  }
+  return closeFuturesPaperPosition(stateInput, positionId, Number(market.markPrice), "MANUAL", now);
+}
+
 export function processFuturesPaperSnapshot(previous, markets, signals, now = Date.now()) {
   const state = structuredClone(previous);
   state.settings.leverage = Math.min(5, Math.max(1, Number(state.settings.leverage) || 5));
