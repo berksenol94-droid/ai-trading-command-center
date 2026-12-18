@@ -374,3 +374,55 @@ test("LONG and SHORT partial exits reconcile total virtual wallet equity after f
     );
   }
 });
+
+
+test("LONG and SHORT funding plus partial exits reconcile the full virtual wallet", () => {
+  for (const side of ["LONG", "SHORT"]) {
+    const opened = openFuturesPaperPosition(
+      createFuturesPaperState({ startingBalance: 100 }),
+      market(),
+      signal(side),
+      NOW
+    );
+    const fundingTime = NOW + 10_000;
+    const funded = processFuturesPaperSnapshot(opened, [{
+      ...market("BTCUSDT", 100),
+      markPriceObservedAt: fundingTime,
+      book: { bestBid: 99.9, bestAsk: 100.1, observedAt: fundingTime },
+      fundingRate: 0.001,
+      fundingTime
+    }], [], fundingTime);
+    assert.equal(funded.positions.length, 1, side + " remains open after funding");
+    const partialTime = NOW + 300_001;
+    const partialMarket = side === "LONG"
+      ? {
+          ...market("BTCUSDT", 104.5),
+          markPriceObservedAt: partialTime,
+          book: { bestBid: 104.4, bestAsk: 104.6, observedAt: partialTime },
+          lastClosedCandle: { open: 100, high: 105, low: 99.5, close: 104.5, closeTime: partialTime - 1 }
+        }
+      : {
+          ...market("BTCUSDT", 95.5),
+          markPriceObservedAt: partialTime,
+          book: { bestBid: 95.4, bestAsk: 95.6, observedAt: partialTime },
+          lastClosedCandle: { open: 100, high: 100.5, low: 95, close: 95.5, closeTime: partialTime - 1 }
+        };
+    const partial = processFuturesPaperSnapshot(funded, [partialMarket], [], partialTime);
+    assert.equal(partial.positions.length, 1, side + " retains its runner after TP1");
+    assert.equal(partial.positions[0].target1Done, true);
+    const closePrice = side === "LONG" ? 106 : 94;
+    const closed = closeFuturesPaperPosition(
+      partial,
+      partial.positions[0].id,
+      closePrice,
+      "MANUAL",
+      partialTime + 1
+    );
+    assert.equal(closed.positions.length, 0);
+    assert.ok(
+      Math.abs((closed.freeBalance - 100) - closed.trades[0].netPnl) < 1e-5,
+      side + " funding, partial PnL, fees and final close must reconcile exactly once"
+    );
+    assert.ok(Math.abs(getFuturesPaperMetrics(closed).equity - closed.freeBalance) < 1e-5);
+  }
+});
