@@ -330,3 +330,45 @@ test("processes every missed funding settlement once and in timestamp order", ()
   assert.equal(replayed.events.filter((event) => event.type === "FUNDING").length, 2);
   assert.equal(replayed.positions[0].lastFundingTime, secondFunding);
 });
+
+
+test("LONG and SHORT partial exits reconcile total virtual wallet equity after final close", () => {
+  for (const side of ["LONG", "SHORT"]) {
+    const opened = openFuturesPaperPosition(
+      createFuturesPaperState({ startingBalance: 100 }),
+      market(),
+      signal(side),
+      NOW
+    );
+    assert.equal(opened.positions.length, 1);
+    const partialTime = NOW + 300_001;
+    const partialMarket = side === "LONG"
+      ? {
+          ...market("BTCUSDT", 104.5),
+          book: { bestBid: 104.4, bestAsk: 104.6, observedAt: partialTime },
+          lastClosedCandle: { open: 100, high: 105, low: 99.5, close: 104.5, closeTime: partialTime - 1 }
+        }
+      : {
+          ...market("BTCUSDT", 95.5),
+          book: { bestBid: 95.4, bestAsk: 95.6, observedAt: partialTime },
+          lastClosedCandle: { open: 100, high: 100.5, low: 95, close: 95.5, closeTime: partialTime - 1 }
+        };
+    const afterPartial = processFuturesPaperSnapshot(opened, [partialMarket], [], partialTime);
+    assert.equal(afterPartial.positions.length, 1, side + " should retain the runner after TP1");
+    assert.equal(afterPartial.positions[0].target1Done, true);
+    const closeTime = partialTime + 1;
+    const finalPrice = side === "LONG" ? 106 : 94;
+    const closed = closeFuturesPaperPosition(
+      afterPartial,
+      afterPartial.positions[0].id,
+      finalPrice,
+      "MANUAL",
+      closeTime
+    );
+    assert.equal(closed.positions.length, 0);
+    assert.ok(
+      Math.abs((closed.freeBalance - 100) - closed.trades[0].netPnl) < 1e-5,
+      side + " partial and final realized PnL must reconcile to the virtual wallet"
+    );
+  }
+});
