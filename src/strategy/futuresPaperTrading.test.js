@@ -102,6 +102,12 @@ test("rejects stale mark prices independently of a fresh order book", () => {
   assert.equal(openFuturesPaperPosition(state, staleMark, signal(), NOW).positions.length, 0);
 });
 
+test("rejects a Futures signal whose symbol does not match the market snapshot", () => {
+  const state = createFuturesPaperState();
+  const mismatchedSignal = { ...signal("LONG"), symbol: "ETHUSDT" };
+  assert.equal(openFuturesPaperPosition(state, market("BTCUSDT"), mismatchedSignal, NOW).positions.length, 0);
+});
+
 test("rejects stale books, invalid filters and unsafe stop geometry", () => {
   const state = createFuturesPaperState();
   const stale = market();
