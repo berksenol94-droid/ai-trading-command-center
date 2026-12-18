@@ -345,11 +345,13 @@ test("LONG and SHORT partial exits reconcile total virtual wallet equity after f
     const partialMarket = side === "LONG"
       ? {
           ...market("BTCUSDT", 104.5),
+          markPriceObservedAt: partialTime,
           book: { bestBid: 104.4, bestAsk: 104.6, observedAt: partialTime },
           lastClosedCandle: { open: 100, high: 105, low: 99.5, close: 104.5, closeTime: partialTime - 1 }
         }
       : {
           ...market("BTCUSDT", 95.5),
+          markPriceObservedAt: partialTime,
           book: { bestBid: 95.4, bestAsk: 95.6, observedAt: partialTime },
           lastClosedCandle: { open: 100, high: 100.5, low: 95, close: 95.5, closeTime: partialTime - 1 }
         };
