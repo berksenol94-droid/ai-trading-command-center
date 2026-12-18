@@ -28,7 +28,7 @@ test("paper store initializes schema once and persists only PAPER_ONLY state", a
     return { rows: [], rowCount: 1 };
   }};
   const store = createPaperStore(db);
-  const state = { version: 1, product: "BINANCE_USDM_FUTURES", mode: "PAPER_ONLY", marginMode: "ISOLATED", settings: { leverage: 5, maxLeverage: 5 }, positions: [], trades: [], events: [], enabled: false, balance: 100 };
+  const state = { version: 1, product: "BINANCE_USDM_FUTURES", mode: "PAPER_ONLY", marginMode: "ISOLATED", settings: { startingBalance: 100, leverage: 5, maxLeverage: 5 }, initialBalance: 100, freeBalance: 100, positions: [], trades: [], events: [], enabled: false };
   const saved = await store.saveState(state);
   assert.equal(saved.state.mode, "PAPER_ONLY");
   assert.equal((await store.getState()).state.mode, "PAPER_ONLY");
@@ -38,6 +38,17 @@ test("paper store initializes schema once and persists only PAPER_ONLY state", a
   await assert.rejects(() => store.saveState({ ...state, positions: [{ side: "LONG", leverage: 10, marginMode: "ISOLATED" }] }), /5x/);
   await assert.rejects(() => store.saveState({ ...state, marginMode: "CROSSED" }), /ISOLATED/);
   await assert.rejects(() => store.saveState({ ...state, mode: "LIVE" }), /PAPER_ONLY/);
+  await assert.rejects(() => store.saveState({ ...state, freeBalance: -0.01 }), /valid BINANCE_USDM_FUTURES/);
+  await assert.rejects(() => store.saveState({ ...state, freeBalance: Number.NaN }), /valid BINANCE_USDM_FUTURES/);
+  await assert.rejects(() => store.saveState({ ...state, initialBalance: 200 }), /valid BINANCE_USDM_FUTURES/);
+  await assert.rejects(() => store.saveState({ ...state, positions: [{
+    symbol: "BTCUSDT", side: "LONG", leverage: 5, marginMode: "ISOLATED",
+    entryPrice: 100, remainingQty: 0, initialMargin: 10, isolatedWallet: 10
+  }] }), /valid BINANCE_USDM_FUTURES/);
+  await assert.rejects(() => store.saveState({ ...state, positions: [{
+    symbol: "BTCUSDT", side: "SHORT", leverage: 5, marginMode: "ISOLATED",
+    entryPrice: 100, remainingQty: 0.1, initialMargin: 10, isolatedWallet: -1
+  }] }), /valid BINANCE_USDM_FUTURES/);
 });
 
 test("paper event writes are idempotent and bounded", async () => {
