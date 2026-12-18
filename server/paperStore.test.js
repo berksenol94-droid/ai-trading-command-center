@@ -148,3 +148,207 @@ test("paper snapshot uses a transaction with a direct PostgreSQL client", async 
   assert.ok(calls.includes("COMMIT"));
   assert.ok(!calls.includes("ROLLBACK"));
 });
+
+test("market candle storage validates Spot-only data and deduplicates repeated candles", async () => {
+  const inserts = [];
+  const store = createPaperStore({ async query(sql, params) {
+    if (sql.startsWith("INSERT INTO market_candles")) {
+      inserts.push(params);
+      return { rowCount: inserts.length === 1 ? 1 : 0, rows: [] };
+    }
+    return { rowCount: 0, rows: [] };
+  }});
+  const candle = {
+    symbol: "BTCUSDT", timeframe: "5m", openTime: 1_800_000_000_000,
+    closeTime: 1_800_000_299_999, open: 100, high: 102, low: 99,
+    close: 101, volume: 12.5, source: "BINANCE_SPOT"
+  };
+  assert.equal(await store.saveMarketCandles([candle]), 1);
+  assert.equal(await store.saveMarketCandles([candle]), 0);
+  assert.equal(inserts.length, 2);
+  await assert.rejects(() => store.saveMarketCandles([{ ...candle, timeframe: "1m" }]), /Invalid Binance Spot candle/);
+  await assert.rejects(() => store.saveMarketCandles([{ ...candle, source: "OTHER_EXCHANGE" }]), /Invalid Binance Spot candle/);
+  await assert.rejects(() => store.saveMarketCandles([{ ...candle, closeTime: candle.openTime + 1000 }]), /Invalid Binance Spot candle/);
+});
+
+test("market candle batches roll back completely when a row insert fails", async () => {
+  const calls = [];
+  let inserts = 0;
+  const client = {
+    async query(sql) {
+      calls.push(sql);
+      if (sql.startsWith("INSERT INTO market_candles")) {
+        inserts += 1;
+        if (inserts === 2) throw new Error("candle insert failed");
+        return { rowCount: 1, rows: [] };
+      }
+      return { rowCount: 0, rows: [] };
+    },
+    release() { calls.push("RELEASE"); }
+  };
+  const pool = {
+    async query() { return { rowCount: 0, rows: [] }; },
+    async connect() { return client; }
+  };
+  const store = createPaperStore(pool);
+  const candle = {
+    symbol: "BTCUSDT", timeframe: "5m", openTime: 1_800_000_000_000,
+    closeTime: 1_800_000_299_999, open: 100, high: 102, low: 99,
+    close: 101, volume: 12.5, source: "BINANCE_SPOT"
+  };
+  await assert.rejects(() => store.saveMarketCandles([candle, { ...candle, symbol: "ETHUSDT" }]), /candle insert failed/);
+  assert.ok(calls.includes("BEGIN"));
+  assert.ok(calls.includes("ROLLBACK"));
+  assert.ok(!calls.includes("COMMIT"));
+  assert.ok(calls.includes("RELEASE"));
+});
+
+test("market candle history query is bounded, ordered and normalized", async () => {
+  let queryParams;
+  const store = createPaperStore({ async query(sql, params) {
+    if (sql.startsWith("SELECT symbol, timeframe, open_time")) {
+      queryParams = params;
+      return { rows: [{
+        symbol: "BTCUSDT", timeframe: "5m", open_time: "1800000000000",
+        close_time: "1800000299999", open: "100", high: "102", low: "99",
+        close: "101", volume: "12.5", source: "BINANCE_SPOT"
+      }] };
+    }
+    return { rows: [] };
+  }});
+  const candles = await store.getMarketCandles({
+    symbol: "BTCUSDT", fromTime: 1_800_000_000_000,
+    toTime: 1_800_001_000_000, limit: 250
+  });
+  assert.deepEqual(queryParams, ["BTCUSDT", 1_800_000_000_000, 1_800_001_000_000, 250]);
+  assert.equal(candles[0].openTime, 1_800_000_000_000);
+  assert.equal(candles[0].close, 101);
+  assert.equal(candles[0].volume, 12.5);
+  await assert.rejects(() => store.getMarketCandles({ symbol: "BTCUSDT", fromTime: 1, toTime: 2, limit: 5001 }), /Invalid market candle query/);
+  await assert.rejects(() => store.getMarketCandles({ symbol: "BTCUSDT", fromTime: 2, toTime: 2 }), /Invalid market candle query/);
+});
+
+test("Futures market batch validates and atomically persists contract, mark, funding and snapshot rows", async () => {
+  const calls = [];
+  const client = {
+    release() {},
+    async query(sql, params) {
+      calls.push({ sql, params });
+      if (sql === "BEGIN" || sql === "COMMIT" || sql === "ROLLBACK") return { rowCount: 0, rows: [] };
+      if (sql.startsWith("INSERT INTO futures_")) return { rowCount: 1, rows: [] };
+      return { rowCount: 0, rows: [] };
+    }
+  };
+  const store = createPaperStore({
+    async query() { return { rowCount: 0, rows: [] }; },
+    async connect() { return client; }
+  });
+  const openTime = 1_800_000_000_000;
+  const batch = {
+    candles: [{
+      symbol: "BTCUSDT", timeframe: "5m", openTime, closeTime: openTime + 299999,
+      open: 100, high: 102, low: 99, close: 101, volume: 10, quoteVolume: 1000,
+      tradeCount: 5, takerBuyBaseVolume: 4, takerBuyQuoteVolume: 400,
+      source: "BINANCE_USDM_FUTURES"
+    }],
+    markCandles: [{
+      symbol: "BTCUSDT", timeframe: "5m", openTime, closeTime: openTime + 299999,
+      open: 100, high: 102, low: 99, close: 101, source: "BINANCE_USDM_MARK_PRICE"
+    }],
+    fundingRates: [{
+      symbol: "BTCUSDT", fundingTime: openTime, fundingRate: 0.0001,
+      markPrice: 101, source: "BINANCE_USDM_FUTURES"
+    }],
+    markPrices: [{
+      symbol: "BTCUSDT", observedAt: openTime, markPrice: 101,
+      indexPrice: 100.9, lastFundingRate: 0.0001,
+      nextFundingTime: openTime + 8 * 3600000, source: "BINANCE_USDM_FUTURES"
+    }]
+  };
+  assert.equal(await store.saveFuturesMarketBatch(batch), 4);
+  assert.ok(calls.some((call) => call.sql === "BEGIN"));
+  assert.ok(calls.some((call) => call.sql === "COMMIT"));
+  assert.equal(calls.filter((call) => call.sql.startsWith("INSERT INTO futures_")).length, 4);
+  await assert.rejects(() => store.saveFuturesMarketBatch({
+    ...batch, candles: [{ ...batch.candles[0], source: "BINANCE_SPOT" }]
+  }), /Invalid Binance USD-M Futures candle/);
+});
+
+test("Futures market batch rolls back all writes when one table insert fails", async () => {
+  const calls = [];
+  const client = {
+    release() {},
+    async query(sql) {
+      calls.push(sql);
+      if (sql.startsWith("INSERT INTO futures_funding_rates")) throw new Error("funding write failed");
+      return { rowCount: 1, rows: [] };
+    }
+  };
+  const store = createPaperStore({
+    async query() { return { rowCount: 0, rows: [] }; },
+    async connect() { return client; }
+  });
+  const time = 1_800_000_000_000;
+  await assert.rejects(() => store.saveFuturesMarketBatch({
+    candles: [{
+      symbol: "BTCUSDT", timeframe: "5m", openTime: time, closeTime: time + 299999,
+      open: 100, high: 101, low: 99, close: 100, volume: 10, quoteVolume: 1000,
+      tradeCount: 5, takerBuyBaseVolume: 4, takerBuyQuoteVolume: 400,
+      source: "BINANCE_USDM_FUTURES"
+    }],
+    fundingRates: [{
+      symbol: "BTCUSDT", fundingTime: time, fundingRate: 0.0001,
+      markPrice: 100, source: "BINANCE_USDM_FUTURES"
+    }]
+  }), /funding write failed/);
+  assert.ok(calls.includes("ROLLBACK"));
+  assert.ok(!calls.includes("COMMIT"));
+});
+
+test("Futures history reads are bounded and normalize PostgreSQL numeric values", async () => {
+  const store = createPaperStore({ async query(sql) {
+    if (sql.includes("FROM futures_market_candles")) return { rows: [{
+      symbol: "BTCUSDT", timeframe: "5m", open_time: "1800000000000",
+      close_time: "1800000299999", open: "100", high: "102", low: "99",
+      close: "101", volume: "10", quote_volume: "1000", trade_count: "5",
+      taker_buy_base_volume: "4", taker_buy_quote_volume: "400",
+      source: "BINANCE_USDM_FUTURES"
+    }] };
+    if (sql.includes("FROM futures_mark_price_candles")) return { rows: [{
+      symbol: "BTCUSDT", timeframe: "5m", open_time: "1800000000000",
+      close_time: "1800000299999", open: "100", high: "102", low: "99",
+      close: "101", source: "BINANCE_USDM_MARK_PRICE"
+    }] };
+    if (sql.includes("FROM futures_funding_rates")) return { rows: [{
+      symbol: "BTCUSDT", funding_time: "1800000000000", funding_rate: "0.0001",
+      mark_price: "101", source: "BINANCE_USDM_FUTURES"
+    }] };
+    if (sql.includes("FROM futures_mark_prices")) return { rows: [{
+      symbol: "BTCUSDT", observed_at: "1800000000000", mark_price: "101",
+      index_price: "100.9", last_funding_rate: "0.0001",
+      next_funding_time: "1800028800000", source: "BINANCE_USDM_FUTURES"
+    }] };
+    return { rows: [] };
+  } });
+  const candles = await store.getFuturesCandles({
+    symbol: "BTCUSDT", fromTime: 1_800_000_000_000,
+    toTime: 1_800_000_100_000, limit: 100
+  });
+  assert.equal(candles[0].quoteVolume, 1000);
+  assert.equal(candles[0].tradeCount, 5);
+  const marks = await store.getFuturesMarkCandles({
+    symbol: "BTCUSDT", fromTime: 1_800_000_000_000,
+    toTime: 1_800_000_100_000, limit: 100
+  });
+  assert.equal(marks[0].close, 101);
+  const funding = await store.getFuturesFundingRates({
+    symbol: "BTCUSDT", fromTime: 1_800_000_000_000,
+    toTime: 1_800_000_100_000
+  });
+  assert.equal(funding[0].fundingRate, 0.0001);
+  const latest = await store.getLatestFuturesMarkPrices();
+  assert.equal(latest[0].markPrice, 101);
+  await assert.rejects(() => store.getFuturesCandles({
+    symbol: "BTCUSDT", fromTime: 0, toTime: 10, limit: 5001
+  }), /Invalid Futures candle query/);
+});
