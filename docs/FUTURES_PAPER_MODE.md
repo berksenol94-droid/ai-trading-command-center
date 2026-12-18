@@ -55,3 +55,8 @@ Input contract:
 - `npm run build`
 
 No private Binance API key is needed for this paper-only workflow. Never place credentials in source code, GitHub or chat.
+
+
+## Private API boundary
+
+The active application entry point mounts only the USDⓈ-M Futures paper desk. The server exposes no Binance private-account route and does not import or call a signed Binance client. Binance market inputs must remain public market-data endpoints only. Legacy Spot screens and private-account code are not part of the active application; no API key, secret, user-data stream, order, transfer, or withdrawal capability is required for paper simulation.
