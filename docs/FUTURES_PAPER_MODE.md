@@ -15,7 +15,7 @@ The active product direction is Binance USDⓈ-M Futures paper research, not Spo
 
 `src/FuturesPaperDesk.jsx` uses public Binance USDⓈ-M market data for BTCUSDT, ETHUSDT, SOLUSDT and WIFUSDT. It reads exchange filters, mark prices, order book, klines and funding data; calculates EMA, RSI, MACD, ATR and VWAP on closed 5m/15m/1h/4h candles; and routes experimental LONG/SHORT signals to `src/strategy/futuresPaperTrading.js`.
 
-The simulator requires fresh bid/ask data and valid exchange quantity/notional filters. It models isolated collateral, fees, slippage, funding, stop loss, partial TP1, TP2, and approximate liquidation. Contract-specific maintenance-margin tiers and mark-price liquidation reconstruction are not fully modeled; liquidation values are research approximations.
+The simulator requires fresh bid/ask data and valid exchange quantity/notional filters. The dashboard exposes symbol selection, a 1x–5x virtual leverage selector, manual LONG/SHORT open/close controls, and a manual enable switch that resets OFF after reload. It models isolated collateral, fees, slippage, funding, stop loss, partial TP1, TP2, and approximate liquidation. The live desk now requests up to 1,000 recent public funding settlements and applies every missed row in timestamp order, once per position. Contract-specific maintenance-margin tiers and mark-price liquidation reconstruction are not fully modeled; liquidation values are research approximations.
 
 ## Historical Futures backtest
 
@@ -31,7 +31,7 @@ The simulator requires fresh bid/ask data and valid exchange quantity/notional f
 - Each symbol's signals are aligned to that symbol's own preceding closed candle, even if another symbol has missing timestamps.
 - Remaining positions are marked out at the final available close; the final equity-curve point reconciles to realized ending balance.
 - Run a prepared public-data simulation with `npm run backtest:futures -- --days=30` (optional `--symbols=BTCUSDT,ETHUSDT`, `--min-coverage=99.5`). For chronological out-of-sample folds use `npm run backtest:futures -- --days=90 --folds=3 --warmup-days=15`. The runner downloads warm-up history, calculates signals only from candles closed at each decision timestamp, applies exchange tick/lot/min-notional rules and prints a JSON report without writing files or placing orders. A manual GitHub Actions workflow can run the same job and retain the JSON report as a 30-day artifact.
-- Dashboard controls and chronological Futures walk-forward folds are not yet integrated.
+- The dashboard controls above are integrated; the historical backtest and chronological walk-forward report are currently CLI/manual-workflow only, not embedded in the dashboard.
 
 Input contract:
 - `candlesBySymbol`: symbol-to-array map with `openTime`, `closeTime`, `open`, `high`, `low`, `close`.
@@ -42,9 +42,9 @@ Input contract:
 
 1. Run the full test suite and production build on every change.
 2. Complete exchange contract metadata validation and test historical data coverage against real Binance public responses.
-3. Add contract-specific maintenance-margin brackets, tick/step/min-notional filters and further realistic gap/fill behavior.
+3. Add contract-specific maintenance-margin brackets and further realistic mark-price/gap/fill behavior. Tick/step/min-notional filters are already enforced by the historical-data adapter and paper entry path.
 4. Validate the new chronological Futures walk-forward runner on multiple date windows and unseen out-of-sample reports, separately for LONG and SHORT; then add automated report artifacts to CI.
-5. Validate restart persistence, accounting invariants, stale-data fail-closed behavior and duplicate-event idempotency.
+5. Validate restart persistence, accounting invariants, stale-data fail-closed behavior and duplicate-event idempotency; funding catch-up is now covered by an ordered/idempotent regression test.
 6. Keep live execution absent unless a separate explicit product and safety decision is made.
 
 ## Local validation
