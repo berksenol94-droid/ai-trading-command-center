@@ -51,6 +51,9 @@ test("opens a virtual LONG with reserved isolated margin and a liquidation estim
   assert.equal(p.leverage, 5);
   assert.ok(p.isolatedWallet > 0);
   assert.ok(p.liquidationPrice < p.entryPrice);
+  assert.equal(p.liquidationEstimateType, "FIXED_MMR_APPROXIMATION");
+  assert.equal(p.maintenanceMarginRateUsed, FUTURES_PAPER_DEFAULTS.maintenanceMarginRate);
+  assert.equal(opened.trades[0].liquidationEstimateType, "FIXED_MMR_APPROXIMATION");
   assert.ok(opened.freeBalance < 100);
   const expectedEquity = 100 - p.entryFee + (p.markPrice - p.entryPrice) * p.remainingQty;
   assert.ok(Math.abs(getFuturesPaperMetrics(opened).equity - expectedEquity) < 0.02);
