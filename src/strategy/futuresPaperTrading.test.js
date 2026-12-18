@@ -261,6 +261,29 @@ test("SHORT funding credits and debits reconcile to closed-trade net PnL", () =>
   }
 });
 
+test("liquidates immediately after a funding debit breaches maintenance and skips later settlements", () => {
+  const opened = openFuturesPaperPosition(
+    createFuturesPaperState({ startingBalance: 100 }), market(), signal("LONG"), NOW
+  );
+  opened.freeBalance = 0;
+  const firstFunding = NOW + 10_000;
+  const secondFunding = NOW + 20_000;
+  const settled = processFuturesPaperSnapshot([opened][0], [{
+    ...market(),
+    book: { bestBid: 99.9, bestAsk: 100.1, observedAt: secondFunding },
+    fundingHistory: [
+      { fundingTime: firstFunding, fundingRate: 0.3, markPrice: 100 },
+      { fundingTime: secondFunding, fundingRate: -0.5, markPrice: 100 }
+    ]
+  }], [], secondFunding);
+  assert.equal(settled.positions.length, 0);
+  assert.equal(settled.trades[0].exitReason, "LIQUIDATION");
+  const fundingEvents = settled.events.filter((event) => event.type === "FUNDING");
+  assert.equal(fundingEvents.length, 1);
+  assert.equal(fundingEvents[0].fundingTime, firstFunding);
+  assert.equal(settled.events.filter((event) => event.type === "LIQUIDATION").length, 1);
+});
+
 test("processes every missed funding settlement once and in timestamp order", () => {
   const opened = openFuturesPaperPosition(
     createFuturesPaperState({ startingBalance: 100 }),
