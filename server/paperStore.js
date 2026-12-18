@@ -72,7 +72,8 @@ export function isValidFuturesPaperState(state) {
   if (state.version !== 1 || state.product !== "BINANCE_USDM_FUTURES" ||
       state.mode !== "PAPER_ONLY" || state.marginMode !== "ISOLATED") return false;
   const finitePositive = (value) => Number.isFinite(Number(value)) && Number(value) > 0;
-  const finiteNonNegative = (value) => Number.isFinite(Number(value)) && Number(value) >= 0;
+  const finiteNonNegative = (value) => value !== null && value !== undefined && value !== "" &&
+    Number.isFinite(Number(value)) && Number(value) >= 0;
   if (!state.settings ||
       !finitePositive(state.settings.startingBalance) ||
       !finitePositive(state.initialBalance) ||
@@ -93,7 +94,7 @@ export function isValidFuturesPaperState(state) {
     Number(position.leverage) >= 1 && Number(position.leverage) <= 5 &&
     finitePositive(position.entryPrice) &&
     finitePositive(position.remainingQty) &&
-    finiteNonNegative(position.initialMargin) &&
+    finitePositive(position.initialMargin) &&
     finiteNonNegative(position.isolatedWallet)
   );
 }
