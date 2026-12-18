@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   createFuturesPaperState, getFuturesPaperMetrics, openFuturesPaperPosition,
-  processFuturesPaperSnapshot, closeFuturesPaperPosition
+  processFuturesPaperSnapshot, closeFuturesPaperPositionFromMarket
 } from "./strategy/futuresPaperTrading.js";
 import "./FuturesPaperDesk.css";
 import { calculateIndicators } from "../server/indicators.js";
@@ -178,7 +178,14 @@ export default function FuturesPaperDesk() {
   const close = (position) => {
     const live = markets.find((item) => item.symbol === position.symbol);
     if (!live) return setNotice("Kapatmak için güncel mark fiyatı bekleniyor.");
-    setState((previous) => closeFuturesPaperPosition(previous, position.id, live.markPrice, "MANUAL", Date.now()));
+    const now = Date.now();
+    const next = closeFuturesPaperPositionFromMarket(state, position.id, live, now);
+    if (next.positions.some((item) => item.id === position.id)) {
+      setNotice("Sanal pozisyon kapatılmadı. Mark fiyatı veya emir defteri verisi eski, gelecek zamanlı ya da sözleşmeyle eşleşmiyor; veriyi yenile.");
+      return;
+    }
+    setState(next);
+    setNotice(position.symbol + " sanal pozisyon güncel mark fiyatıyla kapatıldı.");
   };
 
   return <section className="futures-desk panel">
