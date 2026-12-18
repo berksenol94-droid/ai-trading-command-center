@@ -71,9 +71,11 @@ export function isValidFuturesPaperState(state) {
   if (!state || typeof state !== "object" || Array.isArray(state)) return false;
   if (state.version !== 1 || state.product !== "BINANCE_USDM_FUTURES" ||
       state.mode !== "PAPER_ONLY" || state.marginMode !== "ISOLATED") return false;
-  if (!state.settings || !Number.isFinite(Number(state.settings.leverage)) ||
+  if (!state.settings ||
+      !Number.isFinite(Number(state.settings.leverage)) ||
       Number(state.settings.leverage) < 1 || Number(state.settings.leverage) > 5 ||
-      Number(state.settings.maxLeverage) > 5) return false;
+      !Number.isFinite(Number(state.settings.maxLeverage)) ||
+      Number(state.settings.maxLeverage) < 1 || Number(state.settings.maxLeverage) > 5) return false;
   if (!Array.isArray(state.positions) || !Array.isArray(state.trades) ||
       !Array.isArray(state.events)) return false;
   return state.positions.every((position) =>
