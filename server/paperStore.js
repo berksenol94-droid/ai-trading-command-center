@@ -67,6 +67,23 @@ export function getPaperSessionCookie(cookieHeader, isProduction = false) {
   catch { return ""; }
 }
 
+export function isValidFuturesPaperState(state) {
+  if (!state || typeof state !== "object" || Array.isArray(state)) return false;
+  if (state.version !== 1 || state.product !== "BINANCE_USDM_FUTURES" ||
+      state.mode !== "PAPER_ONLY" || state.marginMode !== "ISOLATED") return false;
+  if (!state.settings || !Number.isFinite(Number(state.settings.leverage)) ||
+      Number(state.settings.leverage) < 1 || Number(state.settings.leverage) > 5 ||
+      Number(state.settings.maxLeverage) > 5) return false;
+  if (!Array.isArray(state.positions) || !Array.isArray(state.trades) ||
+      !Array.isArray(state.events)) return false;
+  return state.positions.every((position) =>
+    position && position.marginMode === "ISOLATED" &&
+    ["LONG", "SHORT"].includes(position.side) &&
+    Number.isFinite(Number(position.leverage)) &&
+    Number(position.leverage) >= 1 && Number(position.leverage) <= 5
+  );
+}
+
 export function createPaperStore(db) {
   if (!db || typeof db.query !== "function") throw new Error("A PostgreSQL-compatible query client is required.");
   let schemaPromise;
@@ -87,8 +104,8 @@ export function createPaperStore(db) {
       return result.rows?.[0] || null;
     },
     async saveState(state) {
-      if (!state || typeof state !== "object" || Array.isArray(state) || state.mode !== "PAPER_ONLY") {
-        throw new Error("Only a valid PAPER_ONLY state can be persisted.");
+      if (!isValidFuturesPaperState(state)) {
+        throw new Error("Only a valid BINANCE_USDM_FUTURES PAPER_ONLY ISOLATED state with leverage capped at 5x can be persisted.");
       }
       await ensureSchema();
       const result = await db.query(
