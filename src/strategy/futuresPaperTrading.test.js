@@ -55,6 +55,37 @@ test("opens virtual isolated Futures LONG with risk sizing and liquidation estim
   assert.ok(getFuturesPaperMetrics(next).equity <= 100);
 });
 
+test("reconciles virtual wallet equity with cumulative trade net PnL after funding and manual close", () => {
+  const state = createFuturesPaperState({ startingBalance: 100, leverage: 5, maxLeverage: 5 });
+  state.enabled = true;
+  const opened = processFuturesPaperSnapshot(state, [market()], [longSignal()], NOW);
+  assert.equal(opened.positions.length, 1);
+
+  const settlementTime = NOW + 60_000;
+  const nextTime = NOW + STEP;
+  const settlementMarket = market({ time: nextTime, markPrice: 100 });
+  settlementMarket.funding = [{
+    symbol: "BTCUSDT", fundingTime: settlementTime,
+    fundingRate: 0.0001, markPrice: 100, source: "BINANCE_USDM_FUTURES"
+  }];
+  const settled = processFuturesPaperSnapshot(opened, [settlementMarket], [], nextTime);
+  assert.equal(settled.positions.length, 1);
+  assert.ok(settled.trades[0].fundingPaid > 0);
+
+  const closeTime = nextTime + 60_000;
+  const closed = closeFuturesPaperPosition(
+    settled, "BTCUSDT", market({ time: closeTime, markPrice: 101 }), closeTime
+  );
+  assert.equal(closed.positions.length, 0);
+  assert.equal(closed.trades[0].status, "CLOSED");
+  assert.ok(Math.abs(
+    (closed.balance - closed.initialBalance) - closed.trades[0].netPnl
+  ) < 0.00002);
+  assert.ok(Math.abs(
+    closed.balance - (100 + closed.trades[0].netPnl)
+  ) < 0.00002);
+});
+
 test("applies funding and liquidates virtual LONG using mark-price candle", () => {
   const state = createFuturesPaperState({ startingBalance: 100, leverage: 5, maxLeverage: 5 });
   state.enabled = true;
