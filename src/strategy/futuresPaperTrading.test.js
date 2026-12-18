@@ -229,3 +229,38 @@ test("debits isolated margin for funding only when the virtual Futures wallet is
     event.type === "FUNDING" && event.marginDebit > 0 && event.walletDebit === 0
   ));
 });
+
+test("settles funding direction correctly for SHORT: positive rates credit and negative rates debit the paper wallet", () => {
+  const state = createFuturesPaperState({ startingBalance: 100, leverage: 5, maxLeverage: 5 });
+  state.enabled = true;
+  const shortSignal = {
+    symbol: "BTCUSDT", decision: "SHORT", score: 80,
+    tradePlan: { stop: 101, target1: 98, target2: 96 }
+  };
+  const opened = processFuturesPaperSnapshot(state, [market()], [shortSignal], NOW);
+  assert.equal(opened.positions.length, 1);
+  const initialBalance = opened.balance;
+  const initialMargin = opened.positions[0].margin;
+  const nextTime = NOW + STEP;
+  const receiptMarket = market({ time: nextTime, markPrice: 100 });
+  receiptMarket.funding = [{
+    symbol: "BTCUSDT", fundingTime: NOW + 60_000,
+    fundingRate: 0.001, markPrice: 100, source: "BINANCE_USDM_FUTURES"
+  }];
+  const received = processFuturesPaperSnapshot(opened, [receiptMarket], [], nextTime);
+  assert.ok(received.balance > initialBalance);
+  assert.equal(received.positions[0].margin, initialMargin);
+  assert.ok(received.positions[0].fundingPaid < 0);
+  assert.ok(received.trades[0].fundingPaid < 0);
+
+  const paymentMarket = market({ time: nextTime + STEP, markPrice: 100 });
+  paymentMarket.funding = [{
+    symbol: "BTCUSDT", fundingTime: NOW + 2 * STEP,
+    fundingRate: -0.001, markPrice: 100, source: "BINANCE_USDM_FUTURES"
+  }];
+  const paid = processFuturesPaperSnapshot(received, [paymentMarket], [], nextTime + STEP);
+  assert.ok(paid.balance < received.balance);
+  assert.equal(paid.positions[0].margin, initialMargin);
+  assert.ok(paid.positions[0].fundingPaid > received.positions[0].fundingPaid);
+  assert.ok(paid.events.some((event) => event.type === "FUNDING" && event.payment > 0));
+});
