@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { getMarketSnapshot } from "./market.js";
 import { requestMarketCommentary } from "./ai.js";
 import { loadMarketIntelligence } from "../worker/marketIntelligence.js";
-import { getConfiguredPaperStore, createPaperSession, isValidPaperSession, getPaperSessionCookie } from "./paperStore.js";
+import { getConfiguredPaperStore, hasValidPaperAccessToken, createPaperSession, isValidPaperSession, getPaperSessionCookie } from "./paperStore.js";
 
 const app = express();
 const port = Number(process.env.PORT) || 3000;
@@ -70,7 +70,7 @@ app.post("/api/paper/session", (req, res) => {
   recent.push(now); paperLoginAttempts.set(key, recent);
   const expected = process.env.PAPER_STORE_ACCESS_TOKEN || "";
   const provided = typeof req.body?.accessToken === "string" ? req.body.accessToken : "";
-  if (!hasValidAccountAccessToken(provided, expected)) return res.status(401).json({ error: "UNAUTHORIZED" });
+  if (!hasValidPaperAccessToken(provided, expected)) return res.status(401).json({ error: "UNAUTHORIZED" });
   const session = createPaperSession(expected);
   const name = process.env.NODE_ENV === "production" ? "__Secure-paper_session" : "paper_session";
   const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
