@@ -452,3 +452,53 @@ test("LONG and SHORT funding plus partial exits reconcile the full virtual walle
     assert.ok(Math.abs(getFuturesPaperMetrics(closed).equity - closed.freeBalance) < 1e-5);
   }
 });
+
+test("funding settlement remains idempotent after a JSON persistence round-trip for LONG and SHORT", () => {
+  for (const side of ["LONG", "SHORT"]) {
+    const opened = openFuturesPaperPosition(
+      createFuturesPaperState({ startingBalance: 100 }),
+      market(),
+      signal(side),
+      NOW
+    );
+    const fundingTime = NOW + 10_000;
+    const fundingHistory = [{ fundingTime, fundingRate: 0.0005, markPrice: 100 }];
+    const settled = processFuturesPaperSnapshot(opened, [{
+      ...market("BTCUSDT", 100),
+      book: { bestBid: 99.9, bestAsk: 100.1, observedAt: fundingTime },
+      fundingHistory
+    }], [], fundingTime);
+    const persisted = JSON.parse(JSON.stringify(settled));
+    const freeBalanceAfterFirstSettlement = persisted.freeBalance;
+    const isolatedWalletAfterFirstSettlement = persisted.positions[0].isolatedWallet;
+    const eventCountAfterFirstSettlement = persisted.events.filter((event) => event.type === "FUNDING").length;
+
+    const restoredAndReplayed = processFuturesPaperSnapshot(persisted, [{
+      ...market("BTCUSDT", 100),
+      book: { bestBid: 99.9, bestAsk: 100.1, observedAt: fundingTime + 1_000 },
+      markPriceObservedAt: fundingTime + 1_000,
+      fundingHistory
+    }], [], fundingTime + 1_000);
+
+    assert.equal(restoredAndReplayed.positions[0].lastFundingTime, fundingTime);
+    assert.equal(restoredAndReplayed.freeBalance, freeBalanceAfterFirstSettlement);
+    assert.equal(restoredAndReplayed.positions[0].isolatedWallet, isolatedWalletAfterFirstSettlement);
+    assert.equal(
+      restoredAndReplayed.events.filter((event) => event.type === "FUNDING").length,
+      eventCountAfterFirstSettlement
+    );
+
+    const closed = closeFuturesPaperPosition(
+      restoredAndReplayed,
+      restoredAndReplayed.positions[0].id,
+      100,
+      "MANUAL",
+      fundingTime + 2_000
+    );
+    assert.equal(closed.positions.length, 0);
+    assert.ok(
+      Math.abs((closed.freeBalance - 100) - closed.trades[0].netPnl) < 1e-6,
+      side + " persisted funding must reconcile to closed-trade net PnL exactly once"
+    );
+  }
+});
