@@ -202,3 +202,30 @@ test("records partial take-profit fills separately and preserves the remaining i
   assert.ok(partial.trades[0].partialExits[0].fee > 0);
   assert.ok(partial.trades[0].partialExits[0].marginReturned > 0);
 });
+
+
+test("debits isolated margin for funding only when the virtual Futures wallet is insufficient", () => {
+  const state = createFuturesPaperState({ startingBalance: 100, leverage: 5, maxLeverage: 5 });
+  state.enabled = true;
+  const opened = processFuturesPaperSnapshot(state, [market()], [longSignal()], NOW);
+  assert.equal(opened.positions.length, 1);
+  const beforeMargin = opened.positions[0].margin;
+  const beforeLiquidation = opened.positions[0].liquidationPrice;
+  const starved = { ...opened, balance: 0 };
+  const fundingTime = NOW + 5 * 60 * 1000;
+  const nextTime = NOW + 15 * 60 * 1000;
+  const nextMarket = market({ time: nextTime, markPrice: 100 });
+  nextMarket.funding = [{
+    symbol: "BTCUSDT", fundingTime, fundingRate: 0.01,
+    markPrice: 100, source: "BINANCE_USDM_FUTURES"
+  }];
+  const settled = processFuturesPaperSnapshot(starved, [nextMarket], [], nextTime);
+  const position = settled.positions[0];
+  assert.ok(position.margin < beforeMargin);
+  assert.ok(position.liquidationPrice > beforeLiquidation);
+  assert.equal(settled.balance, 0);
+  assert.ok(position.fundingPaid > 0);
+  assert.ok(settled.events.some((event) =>
+    event.type === "FUNDING" && event.marginDebit > 0 && event.walletDebit === 0
+  ));
+});
