@@ -71,18 +71,30 @@ export function isValidFuturesPaperState(state) {
   if (!state || typeof state !== "object" || Array.isArray(state)) return false;
   if (state.version !== 1 || state.product !== "BINANCE_USDM_FUTURES" ||
       state.mode !== "PAPER_ONLY" || state.marginMode !== "ISOLATED") return false;
+  const finitePositive = (value) => Number.isFinite(Number(value)) && Number(value) > 0;
+  const finiteNonNegative = (value) => Number.isFinite(Number(value)) && Number(value) >= 0;
   if (!state.settings ||
+      !finitePositive(state.settings.startingBalance) ||
+      !finitePositive(state.initialBalance) ||
+      !finiteNonNegative(state.freeBalance) ||
+      Number(state.initialBalance) !== Number(state.settings.startingBalance) ||
       !Number.isFinite(Number(state.settings.leverage)) ||
       Number(state.settings.leverage) < 1 || Number(state.settings.leverage) > 5 ||
       !Number.isFinite(Number(state.settings.maxLeverage)) ||
-      Number(state.settings.maxLeverage) < 1 || Number(state.settings.maxLeverage) > 5) return false;
+      Number(state.settings.maxLeverage) < 1 || Number(state.settings.maxLeverage) > 5 ||
+      Number(state.settings.leverage) > Number(state.settings.maxLeverage)) return false;
   if (!Array.isArray(state.positions) || !Array.isArray(state.trades) ||
       !Array.isArray(state.events)) return false;
   return state.positions.every((position) =>
-    position && position.marginMode === "ISOLATED" &&
+    position && typeof position.symbol === "string" && position.symbol.length > 0 &&
+    position.marginMode === "ISOLATED" &&
     ["LONG", "SHORT"].includes(position.side) &&
     Number.isFinite(Number(position.leverage)) &&
-    Number(position.leverage) >= 1 && Number(position.leverage) <= 5
+    Number(position.leverage) >= 1 && Number(position.leverage) <= 5 &&
+    finitePositive(position.entryPrice) &&
+    finitePositive(position.remainingQty) &&
+    finiteNonNegative(position.initialMargin) &&
+    finiteNonNegative(position.isolatedWallet)
   );
 }
 
