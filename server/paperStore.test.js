@@ -73,3 +73,24 @@ test("paper event writes are idempotent and bounded", async () => {
   assert.equal(inserts.length, 2, "both valid attempts should reach the database");
   assert.equal(persistedIds.size, 1, "only one event ID should be persisted");
 });
+
+test("paper event append processes only the newest 500 events", async () => {
+  const insertedIds = [];
+  const store = createPaperStore({ async query(sql, params) {
+    if (sql.startsWith("INSERT INTO paper_events")) {
+      insertedIds.push(params[0]);
+      return { rowCount: 1, rows: [] };
+    }
+    return { rowCount: 0, rows: [] };
+  }});
+  const events = Array.from({ length: 501 }, (_, index) => ({
+    id: "evt-" + index,
+    type: "MARKET_UPDATE",
+    symbol: "BTCUSDT"
+  }));
+  const count = await store.appendEvents(events);
+  assert.equal(count, 500);
+  assert.equal(insertedIds.length, 500);
+  assert.equal(insertedIds[0], "evt-1", "the oldest event should be outside the bounded write window");
+  assert.equal(insertedIds[499], "evt-500");
+});
