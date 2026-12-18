@@ -7,6 +7,7 @@ import {
   getFuturesPaperMetrics,
   openFuturesPaperPosition,
   closeFuturesPaperPosition,
+  closeFuturesPaperPositionFromMarket,
   processFuturesPaperSnapshot
 } from "./futuresPaperTrading.js";
 
@@ -32,6 +33,25 @@ function signal(side = "LONG") {
       : { stop: 102, target1: 96, target2: 92 }
   };
 }
+
+test("manual market close rejects stale, future-dated and mismatched market snapshots", () => {
+  const opened = openFuturesPaperPosition(createFuturesPaperState(), market(), signal("LONG"), NOW);
+  const positionId = opened.positions[0].id;
+  const stale = { ...market("BTCUSDT", 101), markPriceObservedAt: NOW - 120_000,
+    book: { bestBid: 100.9, bestAsk: 101.1, observedAt: NOW } };
+  assert.equal(closeFuturesPaperPositionFromMarket(opened, positionId, stale, NOW).positions.length, 1);
+  const future = { ...market("BTCUSDT", 101), markPriceObservedAt: NOW + 1,
+    book: { bestBid: 100.9, bestAsk: 101.1, observedAt: NOW } };
+  assert.equal(closeFuturesPaperPositionFromMarket(opened, positionId, future, NOW).positions.length, 1);
+  const wrongSymbol = { ...market("ETHUSDT", 101),
+    book: { bestBid: 100.9, bestAsk: 101.1, observedAt: NOW } };
+  assert.equal(closeFuturesPaperPositionFromMarket(opened, positionId, wrongSymbol, NOW).positions.length, 1);
+  const fresh = { ...market("BTCUSDT", 101),
+    book: { bestBid: 100.9, bestAsk: 101.1, observedAt: NOW } };
+  const closed = closeFuturesPaperPositionFromMarket(opened, positionId, fresh, NOW);
+  assert.equal(closed.positions.length, 0);
+  assert.equal(closed.trades[0].exitReason, "MANUAL");
+});
 
 test("Futures paper defaults are isolated margin and 5x, never live execution", () => {
   const state = createFuturesPaperState();
