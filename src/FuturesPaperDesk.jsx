@@ -237,14 +237,14 @@ export default function FuturesPaperDesk() {
     {notice && <div className="notice">{notice}</div>}
     <div className="paper-subheading"><strong>Açık Futures pozisyonları</strong><span>{state.positions.length} / {state.settings.maxOpenPositions}</span></div>
     {state.positions.length ? <div className="paper-table-wrap"><table className="paper-table">
-      <thead><tr><th>Sözleşme</th><th>Yön</th><th>Giriş / Mark</th><th>Kaldıraç</th><th>Teminat</th><th>Likidasyon tahmini</th><th>Açık PnL</th><th></th></tr></thead>
+      <thead><tr><th>Sözleşme</th><th>Yön</th><th>Giriş / Mark</th><th>Kaldıraç</th><th>Teminat</th><th title="Sabit varsayılan bakım marjı oranıyla hesaplanan yaklaşık değer; sözleşmeye özel Binance risk kademesi değildir.">Likidasyon tahmini ≈</th><th>Açık PnL</th><th></th></tr></thead>
       <tbody>{state.positions.map((position) => {
         const pnl = (position.markPrice - position.entryPrice) * (position.side === "LONG" ? 1 : -1) * position.remainingQty;
         return <tr key={position.id}>
           <td>{position.symbol}</td><td className={position.side === "LONG" ? "positive" : "negative"}>{position.side}</td>
           <td>{money(position.entryPrice, 4)} / {money(position.markPrice, 4)}</td>
           <td>{position.leverage}x</td><td>{money(position.isolatedWallet, 3)} USDT</td>
-          <td>{position.liquidationPrice ? money(position.liquidationPrice, 4) : "—"}</td>
+          <td title={position.liquidationEstimateType === "FIXED_MMR_APPROXIMATION" ? "Yaklaşık hesap: bakım marjı oranı " + (Number(position.maintenanceMarginRateUsed) * 100).toFixed(3) + "% varsayılmıştır. Gerçek Binance risk kademesi doğrulanmamıştır." : "Likidasyon tahmini mevcut değil."}>{position.liquidationPrice ? "≈ " + money(position.liquidationPrice, 4) : "Doğrulanmadı"}</td>
           <td className={pnl >= 0 ? "positive" : "negative"}>{pnl >= 0 ? "+" : ""}{money(pnl, 4)}</td>
           <td><button className="secondary-button" onClick={() => close(position)}>Sanal kapat</button></td>
         </tr>;
@@ -260,6 +260,6 @@ export default function FuturesPaperDesk() {
         <td>{trade.status === "OPEN" ? "Açık" : trade.exitReason || "Kapalı"}</td>
       </tr>)}</tbody>
     </table></div> : <div className="empty-state paper-empty">Henüz tamamlanmış işlem yok.</div>}
-    <div className="paper-safety-note">Likidasyon fiyatı bakım marjı varsayımıyla yapılan tahmindir; Binance'in sözleşme risk kademeleri ve gerçek likidasyon hesabıyla birebir aynı değildir. Mum içindeki stop ve hedef çakışmalarında simülatör önce stop varsayımını uygular. Bu panel şu aşamada kullanıcı tarafından tetiklenen sanal LONG/SHORT işlemlerini ve otomatik sanal çıkışları destekler; strateji sinyalleri bağlanmıştır; Futures tarihsel backtest henüz bağlı değildir.</div>
+    <div className="paper-safety-note">Likidasyon fiyatı sabit varsayılan bakım marjı oranıyla yapılan yaklaşık tahmindir (≈); pozisyona kullanılan oran işlem kaydında saklanır. Binance'in sözleşmeye özel risk kademeleri doğrulanmadığı için bu değer gerçek Binance likidasyon fiyatı değildir. Mum içindeki stop ve hedef çakışmalarında simülatör önce stop varsayımını uygular. Bu panel şu aşamada kullanıcı tarafından tetiklenen sanal LONG/SHORT işlemlerini ve otomatik sanal çıkışları destekler; strateji sinyalleri bağlanmıştır; Futures tarihsel backtest henüz bağlı değildir.</div>
   </section>;
 }
