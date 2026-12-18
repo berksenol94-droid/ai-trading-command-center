@@ -6,6 +6,7 @@ import {
   estimateFuturesLiquidationPrice,
   getFuturesPaperMetrics,
   openFuturesPaperPosition,
+  closeFuturesPaperPosition,
   processFuturesPaperSnapshot
 } from "./futuresPaperTrading.js";
 
@@ -146,6 +147,20 @@ test("funding debit spills into isolated collateral only after free wallet is ex
   assert.ok(fundingEvent);
   assert.ok(fundingEvent.walletDelta === 0);
   assert.ok(fundingEvent.isolatedMarginDelta < 0);
+});
+
+test("closed trade net PnL reconciles wallet-funded funding exactly once", () => {
+  const opened = openFuturesPaperPosition(createFuturesPaperState({ startingBalance: 100 }), market(), signal("LONG"), NOW);
+  const fundingTime = NOW + 10_000;
+  const funded = processFuturesPaperSnapshot(opened, [{
+    ...market("BTCUSDT", 100),
+    book: { bestBid: 99.9, bestAsk: 100.1, observedAt: fundingTime },
+    fundingRate: 0.001,
+    fundingTime
+  }], [], fundingTime);
+  const closed = closeFuturesPaperPosition(funded, funded.positions[0].id, 100, "MANUAL", fundingTime + 1);
+  assert.equal(closed.positions.length, 0);
+  assert.ok(Math.abs((closed.freeBalance - 100) - closed.trades[0].netPnl) < 1e-6);
 });
 
 test("liquidation estimate returns null for invalid position inputs", () => {
