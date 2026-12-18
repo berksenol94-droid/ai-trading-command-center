@@ -241,10 +241,28 @@ export function processFuturesPaperSnapshot(previous, markets, signals, now = Da
     if (fundingTime > Number(position.lastFundingTime || 0) && fundingTime <= now && Number.isFinite(market.fundingRate)) {
       const payment = position.markPrice * position.remainingQty * Number(market.fundingRate) *
         (position.side === "LONG" ? 1 : -1);
-      position.isolatedWallet -= payment;
+      // Binance USDⓈ-M funding is settled against available wallet balance first.
+      // Only an unpaid debit reduces isolated position collateral; credits return to free balance.
+      let walletDelta = 0;
+      let isolatedMarginDelta = 0;
+      if (payment > 0) {
+        const walletPayment = Math.min(state.freeBalance, payment);
+        state.freeBalance -= walletPayment;
+        walletDelta = -walletPayment;
+        isolatedMarginDelta = -(payment - walletPayment);
+        position.isolatedWallet += isolatedMarginDelta;
+      } else if (payment < 0) {
+        state.freeBalance += -payment;
+        walletDelta = -payment;
+      }
       position.fundingPaid += payment;
       position.lastFundingTime = fundingTime;
-      record(state, "FUNDING", position.symbol + " funding settlement", { symbol: position.symbol, amount: round(payment, 6) });
+      record(state, "FUNDING", position.symbol + " funding settlement", {
+        symbol: position.symbol,
+        amount: round(payment, 6),
+        walletDelta: round(walletDelta, 6),
+        isolatedMarginDelta: round(isolatedMarginDelta, 6)
+      });
     }
     const unrealized = (position.markPrice - position.entryPrice) *
       (position.side === "LONG" ? 1 : -1) * position.remainingQty;
