@@ -278,7 +278,21 @@ export function processFuturesPaperSnapshot(previous, markets, signals, now = Da
         walletDelta: round(walletDelta, 6),
         isolatedMarginDelta: round(isolatedMarginDelta, 6)
       });
+
+      // A funding debit can exhaust isolated collateral. Evaluate maintenance
+      // immediately at the settlement's associated mark price before applying
+      // any later missed settlement to a position that should already be closed.
+      const settlementUnrealized = (fundingMark - position.entryPrice) *
+        (position.side === "LONG" ? 1 : -1) * position.remainingQty;
+      const settlementMaintenance = fundingMark * position.remainingQty * state.settings.maintenanceMarginRate;
+      const settlementLiquidationFee = fundingMark * position.remainingQty * state.settings.liquidationFeeRate;
+      if (position.isolatedWallet + settlementUnrealized <= settlementMaintenance + settlementLiquidationFee) {
+        position.markPrice = fundingMark;
+        closePosition(state, position, fundingMark, "LIQUIDATION", fundingTime);
+        break;
+      }
     }
+    if (!state.positions.some((item) => item.id === position.id)) continue;
     const unrealized = (position.markPrice - position.entryPrice) *
       (position.side === "LONG" ? 1 : -1) * position.remainingQty;
     const maintenance = position.markPrice * position.remainingQty * state.settings.maintenanceMarginRate;
