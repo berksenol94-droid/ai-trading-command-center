@@ -197,6 +197,24 @@ export default function FuturesPaperDesk() {
       <select id="futures-symbol" value={selected} onChange={(event) => setSelected(event.target.value)}>
         {SYMBOLS.map((symbol) => <option key={symbol} value={symbol}>{symbol}</option>)}
       </select>
+      <label htmlFor="futures-paper-leverage">Sanal kaldıraç</label>
+      <select
+        id="futures-paper-leverage"
+        aria-label="Sanal Futures kaldıraç oranı"
+        value={state.settings.leverage}
+        onChange={(event) => {
+          const leverage = Number(event.target.value);
+          setState((previous) => ({
+            ...previous,
+            settings: {
+              ...previous.settings,
+              leverage: Math.min(5, Math.max(1, leverage))
+            }
+          }));
+        }}
+      >
+        {[1, 2, 3, 4, 5].map((leverage) => <option key={leverage} value={leverage}>{leverage}x</option>)}
+      </select>
       <span className="futures-price">{market ? money(market.markPrice, market.markPrice < 1 ? 5 : 2) : "—"} USDT</span>
       <span className="futures-updated">{updatedAt ? "Güncellendi " + new Date(updatedAt).toLocaleTimeString("tr-TR") : "Veri bekleniyor"}</span>
       <button className="secondary-button" onClick={refresh} disabled={loading}>↻ Yenile</button>
