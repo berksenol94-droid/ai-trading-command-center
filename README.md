@@ -10,7 +10,7 @@ Binance USDⓈ-M Futures paper-simulation research dashboard in active developme
 - Paper automation starts OFF and is forced OFF after reload.
 - A separate deterministic historical Futures backtest library supports next-candle entries, isolated collateral, fees, spread/slippage proxies, funding, mark-price liquidation checks and separate LONG/SHORT statistics.
 - Public historical contract/mark candles, funding and exchange filters are paginated/validated; closed-candle scanner signals are rebuilt without lookahead.
-- Run `npm run backtest:futures -- --days=30` for a JSON paper report, or `npm run backtest:futures -- --days=90 --folds=3 --warmup-days=15` for chronological out-of-sample folds. A manual GitHub Actions workflow can also produce a downloadable JSON report artifact.
+- Run `npm run backtest:futures -- --days=30` for a JSON paper report, or `npm run backtest:futures -- --days=90 --folds=3 --warmup-days=15` for chronological out-of-sample folds. The Futures historical GitHub Actions workflow runs for relevant pull requests and pushes to `main`, can also be started manually, and retains a downloadable JSON report artifact for 30 days.
 
 See `docs/FUTURES_PAPER_MODE.md` for exact scope, input contract, limitations and remaining validation gates.
 
@@ -102,7 +102,7 @@ Optional infrastructure checks:
 
 - No real orders, transfers, withdrawals or leverage operations.
 - Never commit credentials or paste them into source code, GitHub or chat.
-- The optional old Futures account adapter is read-only; it is not part of the spot trading engine.
+- The active Futures desk is strictly simulated and does not use authenticated exchange trading endpoints.
 - Never treat AI confidence as a calibrated probability.
 - Keep paper trading separate from real funds.
 
