@@ -142,6 +142,19 @@ function applyExit(state, position, quantity, rawPrice, reason, candleTime) {
   }
 }
 
+function refreshPositionLiquidationPrice(state, position) {
+  const notional = position.entry * position.remainingQty;
+  const rate = state.settings.maintenanceMarginRate + state.settings.liquidationFeeRate;
+  const denominator = position.remainingQty * (position.side === "LONG" ? 1 - rate : 1 + rate);
+  const numerator = position.side === "LONG"
+    ? notional - position.margin
+    : notional + position.margin;
+  const price = denominator > 0 ? numerator / denominator : NaN;
+  position.liquidationPrice = finite(price) && price > 0
+    ? round(price, 8)
+    : position.side === "LONG" ? 0 : null;
+}
+
 function applyFunding(state, position, market, now) {
   const events = Array.isArray(market?.funding) ? market.funding : [];
   for (const item of events) {
@@ -152,7 +165,20 @@ function applyFunding(state, position, market, now) {
         fundingTime <= position.lastFundingTime || fundingTime > now || markPrice <= 0) continue;
     const direction = position.side === "LONG" ? 1 : -1;
     const payment = direction * fundingRate * markPrice * position.remainingQty;
-    state.balance -= payment;
+    // Binance first settles funding against the Futures wallet's available
+    // balance; only an insufficient wallet balance causes the shortfall to
+    // reduce the isolated position margin. Funding receipts increase wallet balance.
+    if (payment > 0) {
+      const walletDebit = Math.min(state.balance, payment);
+      state.balance -= walletDebit;
+      const marginDebit = payment - walletDebit;
+      if (marginDebit > 0) {
+        position.margin = Math.max(0, position.margin - marginDebit);
+        refreshPositionLiquidationPrice(state, position);
+      }
+    } else {
+      state.balance -= payment;
+    }
     position.netPnl -= payment;
     position.fundingPaid += payment;
     position.lastFundingTime = fundingTime;
@@ -160,7 +186,9 @@ function applyFunding(state, position, market, now) {
     if (trade) trade.fundingPaid = round((trade.fundingPaid || 0) + payment, 8);
     record(state, "FUNDING", position.symbol + " funding settlement", {
       symbol: position.symbol, side: position.side,
-      fundingRate, payment: round(payment, 8), fundingTime
+      fundingRate, payment: round(payment, 8),
+      walletDebit: round(Math.min(Math.max(state.balance + (payment > 0 ? Math.min(state.balance, payment) : 0), 0), Math.max(payment, 0)), 8),
+      marginAfter: round(position.margin, 8), fundingTime
     });
   }
 }
