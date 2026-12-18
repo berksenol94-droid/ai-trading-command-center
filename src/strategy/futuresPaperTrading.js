@@ -127,7 +127,8 @@ function closePosition(state, position, rawExit, reason, now) {
   const exitFee = Math.abs(exitPrice * position.remainingQty) * state.settings.feeRate;
   const liquidationFee = reason === "LIQUIDATION" ? Math.abs(exitPrice * position.remainingQty) * state.settings.liquidationFeeRate : 0;
   const released = Math.max(0, position.isolatedWallet + grossPnl - exitFee - liquidationFee);
-  const netPnl = released - position.initialMargin - Number(position.entryFee || 0) + Number(position.realizedPartialPnl || 0);
+  const netPnl = released - position.initialMargin - Number(position.entryFee || 0) +
+    Number(position.realizedPartialPnl || 0) - Number(position.fundingPaidFromWallet || 0);
   state.freeBalance += released;
   const trade = state.trades.find((t) => t.id === position.tradeId);
   if (trade) {
@@ -189,7 +190,7 @@ export function openFuturesPaperPosition(stateInput, market, signal, now = Date.
     entryPrice, markPrice: Number(market.markPrice),
     initialQty: quantity, remainingQty: quantity,
     initialMargin, isolatedWallet: initialMargin,
-    entryFee, fundingPaid: 0, realizedPartialPnl: 0,
+    entryFee, fundingPaid: 0, fundingPaidFromWallet: 0, realizedPartialPnl: 0,
     stop, target1, target2, target1Done: false,
     openedAt: new Date(now).toISOString(),
     liquidationPrice: null,
@@ -248,11 +249,13 @@ export function processFuturesPaperSnapshot(previous, markets, signals, now = Da
       if (payment > 0) {
         const walletPayment = Math.min(state.freeBalance, payment);
         state.freeBalance -= walletPayment;
+        position.fundingPaidFromWallet += walletPayment;
         walletDelta = -walletPayment;
         isolatedMarginDelta = -(payment - walletPayment);
         position.isolatedWallet += isolatedMarginDelta;
       } else if (payment < 0) {
         state.freeBalance += -payment;
+        position.fundingPaidFromWallet += payment;
         walletDelta = -payment;
       }
       position.fundingPaid += payment;
