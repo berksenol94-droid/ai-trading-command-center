@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createPaperSession, isValidPaperSession, getPaperSessionCookie, createPaperStore } from "./paperStore.js";
+import { createPaperSession, isValidPaperSession, getPaperSessionCookie, hasValidPaperAccessToken, createPaperStore } from "./paperStore.js";
 
 test("paper session is signed, expires and rejects tampering", () => {
   const now = 1_800_000_000_000;
@@ -10,6 +10,14 @@ test("paper session is signed, expires and rejects tampering", () => {
   assert.equal(isValidPaperSession(session.value + "x", "paper-secret", now), false);
   assert.equal(isValidPaperSession(session.value, "paper-secret", now + 8 * 60 * 60 * 1000), false);
   assert.equal(session.maxAge, 8 * 60 * 60);
+});
+
+
+test("paper access token validation is independent and constant-time compared", () => {
+  assert.equal(hasValidPaperAccessToken("paper-secret", "paper-secret"), true);
+  assert.equal(hasValidPaperAccessToken("wrong-secret", "paper-secret"), false);
+  assert.equal(hasValidPaperAccessToken("", "paper-secret"), false);
+  assert.equal(hasValidPaperAccessToken("paper-secret", ""), false);
 });
 
 test("paper session cookie parser respects production cookie name", () => {
