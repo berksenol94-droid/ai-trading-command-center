@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   createFuturesPaperState, getFuturesPaperMetrics, openFuturesPaperPosition,
   processFuturesPaperSnapshot, closeFuturesPaperPositionFromMarket
@@ -6,6 +6,7 @@ import {
 import "./FuturesPaperDesk.css";
 import { calculateIndicators } from "../server/indicators.js";
 import { evaluateMarket } from "./strategy/scanner.js";
+import { createLatestWriteQueue } from "./strategy/latestWriteQueue.js";
 
 const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"];
 const TIMEFRAMES = ["5m", "15m", "1h", "4h"];
@@ -124,6 +125,29 @@ export default function FuturesPaperDesk() {
   const [updatedAt, setUpdatedAt] = useState(null);
   const [notice, setNotice] = useState("");
   const signals = useMemo(() => markets.map((item) => item.signal).filter(Boolean), [markets]);
+  const [remoteStatus, setRemoteStatus] = useState("LOCAL_ONLY");
+  const [storageError, setStorageError] = useState("");
+  const remoteReady = useRef(false);
+  const remoteWriter = useRef(null);
+  if (!remoteWriter.current) {
+    remoteWriter.current = createLatestWriteQueue(async (snapshot, { signal }) => {
+      const response = await fetch("/api/paper/state", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ state: snapshot }),
+        signal
+      });
+      if (!response.ok) throw new Error("Sunucu Futures paper kaydı güncellenemedi (HTTP " + response.status + ").");
+    }, {
+      onSuccess: () => setRemoteStatus("CONNECTED"),
+      onError: (error) => {
+        setRemoteStatus("ERROR");
+        setStorageError(error.message || "Sunucu Futures paper kaydı güncellenemedi.");
+      }
+    });
+    remoteWriter.current.disable();
+  }
 
   const refresh = useCallback(async () => {
     try {
@@ -149,7 +173,68 @@ export default function FuturesPaperDesk() {
   useEffect(() => {
     try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
     catch { setError("Futures sanal kayıt tarayıcıya kaydedilemedi. Tarayıcı depolama alanını kontrol et."); }
+    if (remoteReady.current) remoteWriter.current.enqueue(state);
   }, [state]);
+
+  const connectRemoteStorage = async () => {
+    const accessToken = window.prompt("Sunucu PAPER_STORE_ACCESS_TOKEN değerini gir. Bu anahtar Binance API anahtarı değildir ve tarayıcıya kaydedilmez:");
+    if (!accessToken) return;
+    remoteReady.current = false;
+    remoteWriter.current.disable();
+    setRemoteStatus("CONNECTING");
+    setStorageError("");
+    try {
+      const login = await fetch("/api/paper/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ accessToken })
+      });
+      if (!login.ok) throw new Error(login.status === 503
+        ? "Sunucu kalıcı kayıt için yapılandırılmamış."
+        : "Paper kayıt oturumu açılamadı (HTTP " + login.status + ").");
+      const loaded = await fetch("/api/paper/state", {
+        credentials: "same-origin",
+        cache: "no-store"
+      });
+      if (!loaded.ok) throw new Error("Sunucudaki Futures paper kaydı okunamadı (HTTP " + loaded.status + ").");
+      const payload = await loaded.json();
+      if (payload.state) {
+        const saved = payload.state;
+        if (saved.product !== "BINANCE_USDM_FUTURES" || saved.mode !== "PAPER_ONLY" ||
+            saved.marginMode !== "ISOLATED" || !Array.isArray(saved.positions) ||
+            !Array.isArray(saved.trades) || !Array.isArray(saved.events)) {
+          throw new Error("Sunucudaki kayıt geçerli Futures PAPER_ONLY formatında değil.");
+        }
+        setState({ ...saved, enabled: false });
+      } else {
+        const saved = await fetch("/api/paper/state", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ state })
+        });
+        if (!saved.ok) throw new Error("Yerel sanal kayıt sunucuya aktarılamadı (HTTP " + saved.status + ").");
+      }
+      remoteReady.current = true;
+      remoteWriter.current.enable();
+      setRemoteStatus("CONNECTED");
+    } catch (error) {
+      remoteReady.current = false;
+      remoteWriter.current.disable();
+      setRemoteStatus("ERROR");
+      setStorageError(error.message || "Sunucu Futures paper kaydı bağlanamadı.");
+    }
+  };
+
+  const disconnectRemoteStorage = async () => {
+    try {
+      await fetch("/api/paper/session", { method: "DELETE", credentials: "same-origin" });
+    } catch {}
+    remoteReady.current = false;
+    remoteWriter.current.disable();
+    setRemoteStatus("LOCAL_ONLY");
+  };
 
   const metrics = useMemo(() => getFuturesPaperMetrics(state), [state]);
   const market = markets.find((item) => item.symbol === selected);
@@ -197,6 +282,12 @@ export default function FuturesPaperDesk() {
       <div><strong>5x kaldıraç üst sınırı · ISOLATED marjin</strong><span>Gerçek Binance hesabına emir gönderilmez. API anahtarı kullanılmaz. Veriler Binance'in herkese açık USDⓈ-M Futures uç noktalarından alınır.</span></div>
       <button className={state.enabled ? "secondary-button danger-button" : "primary-button"} onClick={toggle}>{state.enabled ? "Sanal motoru durdur" : "Sanal motoru etkinleştir"}</button>
     </div>
+    <div className="futures-storage-actions">
+      <span>Kalıcı kayıt: {remoteStatus === "CONNECTED" ? "Bağlı" : remoteStatus === "CONNECTING" ? "Bağlanıyor" : remoteStatus === "ERROR" ? "Hata" : "Yalnızca bu tarayıcı"}</span>
+      <button className="secondary-button" onClick={connectRemoteStorage} disabled={remoteStatus === "CONNECTING"}>Sunucu kaydını bağla</button>
+      {remoteStatus === "CONNECTED" && <button className="secondary-button" onClick={disconnectRemoteStorage}>Bağlantıyı kes</button>}
+    </div>
+    {storageError && <div className="notice">{storageError}</div>}
     <div className="futures-metrics">
       <div><small>SANAL ÖZKAYNAK</small><strong>{money(metrics.equity)} USDT</strong></div>
       <div><small>KULLANILABİLİR BAKİYE</small><strong>{money(metrics.freeBalance)} USDT</strong></div>
