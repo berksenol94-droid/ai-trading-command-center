@@ -106,7 +106,7 @@ test("liquidation executes from the observed mark price and caps isolated loss a
   assert.ok(closed.freeBalance >= 100 - maxAllocatedLoss - 1e-6);
 });
 
-test("funding settlement is charged to LONG and credited to SHORT isolated wallets", () => {
+test("funding debits LONG free wallet first and credits SHORT free wallet", () => {
   const long = openFuturesPaperPosition(createFuturesPaperState(), market(), signal("LONG"), NOW);
   const short = openFuturesPaperPosition(createFuturesPaperState(), market(), signal("SHORT"), NOW);
   const fundingTime = NOW + 10_000;
@@ -122,8 +122,30 @@ test("funding settlement is charged to LONG and credited to SHORT isolated walle
     fundingRate: 0.001,
     fundingTime
   }], [], fundingTime);
-  assert.ok(longNext.positions[0].isolatedWallet < long.positions[0].isolatedWallet);
-  assert.ok(shortNext.positions[0].isolatedWallet > short.positions[0].isolatedWallet);
+  assert.equal(longNext.positions[0].isolatedWallet, long.positions[0].isolatedWallet);
+  assert.ok(longNext.freeBalance < long.freeBalance);
+  assert.equal(shortNext.positions[0].isolatedWallet, short.positions[0].isolatedWallet);
+  assert.ok(shortNext.freeBalance > short.freeBalance);
+});
+
+test("funding debit spills into isolated collateral only after free wallet is exhausted", () => {
+  const opened = openFuturesPaperPosition(createFuturesPaperState(), market(), signal("LONG"), NOW);
+  opened.freeBalance = 0;
+  const beforeMargin = opened.positions[0].isolatedWallet;
+  const fundingTime = NOW + 10_000;
+  const settled = processFuturesPaperSnapshot(opened, [{
+    ...market("BTCUSDT", 100),
+    book: { bestBid: 99.9, bestAsk: 100.1, observedAt: fundingTime },
+    fundingRate: 0.0001,
+    fundingTime
+  }], [], fundingTime);
+  assert.equal(settled.freeBalance, 0);
+  assert.ok(settled.positions.length === 1);
+  assert.ok(settled.positions[0].isolatedWallet < beforeMargin);
+  const fundingEvent = settled.events.find((event) => event.type === "FUNDING");
+  assert.ok(fundingEvent);
+  assert.ok(fundingEvent.data.walletDelta === 0);
+  assert.ok(fundingEvent.data.isolatedMarginDelta < 0);
 });
 
 test("liquidation estimate returns null for invalid position inputs", () => {
