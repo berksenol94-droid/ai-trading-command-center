@@ -197,6 +197,8 @@ export function openFuturesPaperPosition(stateInput, market, signal, now = Date.
     stop, target1, target2, target1Done: false,
     openedAt: new Date(now).toISOString(),
     liquidationPrice: null,
+    liquidationEstimateType: "FIXED_MMR_APPROXIMATION",
+    maintenanceMarginRateUsed: state.settings.maintenanceMarginRate,
     lastFundingTime: Number(market.fundingTime || 0),
     lastProcessedCandleCloseTime: Number(market.lastClosedCandle?.closeTime || 0)
   };
@@ -210,7 +212,10 @@ export function openFuturesPaperPosition(stateInput, market, signal, now = Date.
     initialMargin: round(initialMargin, 4), entryFee: round(entryFee, 6),
     riskBudget: round(riskBudget, 4), stop: round(stop, 8),
     target1: round(target1, 8), target2: round(target2, 8),
-    liquidationPrice: position.liquidationPrice, netRewardRisk: round(netRR, 3),
+    liquidationPrice: position.liquidationPrice,
+    liquidationEstimateType: position.liquidationEstimateType,
+    maintenanceMarginRateUsed: position.maintenanceMarginRateUsed,
+    netRewardRisk: round(netRR, 3),
     openedAt: position.openedAt
   });
   record(state, "ENTRY", market.symbol + " " + side + " " + leverage + "x isolated paper position opened",
