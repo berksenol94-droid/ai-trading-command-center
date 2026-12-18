@@ -1,6 +1,13 @@
 name: Futures Historical Paper Backtest (30-day)
 
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/strategy/futuresBacktest.js"
+      - "src/strategy/futuresHistoricalData.js"
+      - "scripts/run-futures-backtest.js"
+      - ".github/workflows/historical-backtest.yml"
   push:
     branches: [main]
     paths:
