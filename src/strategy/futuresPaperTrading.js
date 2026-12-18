@@ -197,7 +197,6 @@ function applyFunding(state, position, market, now) {
     // Funding can reduce isolated collateral below maintenance margin even
     // when no new mark candle has arrived. Recheck at the settlement mark
     // immediately instead of waiting for the next polling cycle.
-    const direction = position.side === "LONG" ? 1 : -1;
     const unrealizedAtSettlement = (markPrice - position.entry) * direction * position.remainingQty;
     const marginBalance = position.margin + unrealizedAtSettlement;
     const maintenanceMargin = markPrice * position.remainingQty * state.settings.maintenanceMarginRate;
