@@ -94,3 +94,84 @@ test("paper event append processes only the newest 500 events", async () => {
   assert.equal(insertedIds[0], "evt-1", "the oldest event should be outside the bounded write window");
   assert.equal(insertedIds[499], "evt-500");
 });
+
+
+function validFuturesPaperState(events = []) {
+  return {
+    version: 1,
+    product: "BINANCE_USDM_FUTURES",
+    mode: "PAPER_ONLY",
+    marginMode: "ISOLATED",
+    settings: { startingBalance: 100, leverage: 5, maxLeverage: 5 },
+    initialBalance: 100,
+    freeBalance: 100,
+    positions: [],
+    trades: [],
+    events
+  };
+}
+
+test("Futures paper snapshot commits state and idempotent events atomically", async () => {
+  const calls = [];
+  const inserted = new Set();
+  const client = {
+    async query(sql, params) {
+      calls.push(sql);
+      if (sql.startsWith("INSERT INTO paper_state")) {
+        return { rows: [{ state: JSON.parse(params[0]), updated_at: "now" }] };
+      }
+      if (sql.startsWith("INSERT INTO paper_events")) {
+        const fresh = !inserted.has(params[0]);
+        inserted.add(params[0]);
+        return { rows: [], rowCount: fresh ? 1 : 0 };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+    release() { calls.push("RELEASE"); }
+  };
+  const pool = {
+    async query(sql) { calls.push("SCHEMA"); return { rows: [] }; },
+    async connect() { return client; }
+  };
+  const store = createPaperStore(pool);
+  const snapshot = validFuturesPaperState([
+    { id: "evt-snapshot-1", type: "OPEN", symbol: "BTCUSDT", timestamp: 1e100 },
+    { id: "evt-snapshot-1", type: "OPEN", symbol: "BTCUSDT" }
+  ]);
+  const saved = await store.saveSnapshot(snapshot);
+  assert.equal(saved.state.product, "BINANCE_USDM_FUTURES");
+  assert.equal(calls[1], "BEGIN");
+  assert.ok(calls.some((sql) => typeof sql === "string" && sql.startsWith("INSERT INTO paper_state")));
+  assert.equal(calls.filter((sql) => typeof sql === "string" && sql.startsWith("INSERT INTO paper_events")).length, 2);
+  assert.ok(calls.includes("COMMIT"));
+  assert.ok(calls.includes("RELEASE"));
+  assert.ok(!calls.includes("ROLLBACK"));
+});
+
+test("Futures paper snapshot rolls back state if an event write fails", async () => {
+  const calls = [];
+  const client = {
+    async query(sql) {
+      calls.push(sql);
+      if (sql.startsWith("INSERT INTO paper_state")) {
+        return { rows: [{ state: validFuturesPaperState(), updated_at: "now" }] };
+      }
+      if (sql.startsWith("INSERT INTO paper_events")) throw new Error("event persistence failed");
+      return { rows: [], rowCount: 1 };
+    },
+    release() { calls.push("RELEASE"); }
+  };
+  const pool = {
+    async query() { calls.push("SCHEMA"); return { rows: [] }; },
+    async connect() { return client; }
+  };
+  const store = createPaperStore(pool);
+  await assert.rejects(
+    () => store.saveSnapshot(validFuturesPaperState([{ id: "evt-fail", type: "OPEN" }])),
+    /event persistence failed/
+  );
+  assert.ok(calls.includes("BEGIN"));
+  assert.ok(calls.includes("ROLLBACK"));
+  assert.ok(!calls.includes("COMMIT"));
+  assert.ok(calls.includes("RELEASE"));
+});
