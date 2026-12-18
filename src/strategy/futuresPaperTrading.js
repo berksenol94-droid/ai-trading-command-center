@@ -157,6 +157,7 @@ export function openFuturesPaperPosition(stateInput, market, signal, now = Date.
   const plan = signal?.tradePlan;
   if (state.mode !== "PAPER_ONLY" || state.marginMode !== "ISOLATED" ||
       !["LONG", "SHORT"].includes(side) || !plan ||
+      typeof market?.symbol !== "string" || signal?.symbol !== market.symbol ||
       !validMarket(market, now, state.settings.maxDataAgeMs)) return state;
   if (state.positions.some((p) => p.symbol === market.symbol) ||
       state.positions.length >= state.settings.maxOpenPositions) return state;
