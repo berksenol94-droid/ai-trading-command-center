@@ -228,3 +228,35 @@ test("does not reopen after an automated position closes on the same signal cand
   assert.equal(closed.trades[0].status, "CLOSED");
   assert.equal(closed.trades[0].exitReason, "TAKE_PROFIT_2");
 });
+
+
+test("SHORT funding credits and debits reconcile to closed-trade net PnL", () => {
+  for (const fundingRate of [0.001, -0.001]) {
+    const opened = openFuturesPaperPosition(
+      createFuturesPaperState({ startingBalance: 100 }),
+      market(),
+      signal("SHORT"),
+      NOW
+    );
+    const fundingTime = NOW + 10_000;
+    const funded = processFuturesPaperSnapshot(opened, [{
+      ...market("BTCUSDT", 100),
+      book: { bestBid: 99.9, bestAsk: 100.1, observedAt: fundingTime },
+      fundingRate,
+      fundingTime
+    }], [], fundingTime);
+    assert.equal(funded.positions.length, 1);
+    const closed = closeFuturesPaperPosition(
+      funded,
+      funded.positions[0].id,
+      100,
+      "MANUAL",
+      fundingTime + 1
+    );
+    assert.equal(closed.positions.length, 0);
+    assert.ok(
+      Math.abs((closed.freeBalance - 100) - closed.trades[0].netPnl) < 1e-6,
+      "SHORT fundingRate " + fundingRate + " must be included exactly once"
+    );
+  }
+});
