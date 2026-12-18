@@ -40,6 +40,7 @@ test("paper store initializes schema once and persists only PAPER_ONLY state", a
   await assert.rejects(() => store.saveState({ ...state, mode: "LIVE" }), /PAPER_ONLY/);
   await assert.rejects(() => store.saveState({ ...state, freeBalance: -0.01 }), /valid BINANCE_USDM_FUTURES/);
   await assert.rejects(() => store.saveState({ ...state, freeBalance: Number.NaN }), /valid BINANCE_USDM_FUTURES/);
+  await assert.rejects(() => store.saveState({ ...state, freeBalance: null }), /valid BINANCE_USDM_FUTURES/);
   await assert.rejects(() => store.saveState({ ...state, initialBalance: 200 }), /valid BINANCE_USDM_FUTURES/);
   await assert.rejects(() => store.saveState({ ...state, positions: [{
     symbol: "BTCUSDT", side: "LONG", leverage: 5, marginMode: "ISOLATED",
