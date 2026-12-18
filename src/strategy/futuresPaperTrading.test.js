@@ -144,8 +144,8 @@ test("funding debit spills into isolated collateral only after free wallet is ex
   assert.ok(settled.positions[0].isolatedWallet < beforeMargin);
   const fundingEvent = settled.events.find((event) => event.type === "FUNDING");
   assert.ok(fundingEvent);
-  assert.ok(fundingEvent.data.walletDelta === 0);
-  assert.ok(fundingEvent.data.isolatedMarginDelta < 0);
+  assert.ok(fundingEvent.walletDelta === 0);
+  assert.ok(fundingEvent.isolatedMarginDelta < 0);
 });
 
 test("liquidation estimate returns null for invalid position inputs", () => {
