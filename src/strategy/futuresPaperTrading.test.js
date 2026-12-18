@@ -260,3 +260,37 @@ test("SHORT funding credits and debits reconcile to closed-trade net PnL", () =>
     );
   }
 });
+
+test("processes every missed funding settlement once and in timestamp order", () => {
+  const opened = openFuturesPaperPosition(
+    createFuturesPaperState({ startingBalance: 100 }),
+    market(),
+    signal("LONG"),
+    NOW
+  );
+  opened.freeBalance = 0;
+  const firstFunding = NOW + 10_000;
+  const secondFunding = NOW + 20_000;
+  const history = [
+    { fundingTime: secondFunding, fundingRate: 0.01, markPrice: 100 },
+    { fundingTime: firstFunding, fundingRate: 0.01, markPrice: 100 }
+  ];
+  const settled = processFuturesPaperSnapshot(opened, [{
+    ...market("BTCUSDT", 100),
+    book: { bestBid: 99.9, bestAsk: 100.1, observedAt: NOW + 30_000 },
+    fundingHistory: history
+  }], [], NOW + 30_000);
+  const fundingEvents = settled.events.filter((event) => event.type === "FUNDING");
+  assert.equal(fundingEvents.length, 2);
+  assert.deepEqual(fundingEvents.map((event) => event.fundingTime), [firstFunding, secondFunding]);
+  assert.equal(settled.positions[0].lastFundingTime, secondFunding);
+  assert.ok(settled.positions[0].isolatedWallet < opened.positions[0].isolatedWallet);
+
+  const replayed = processFuturesPaperSnapshot(settled, [{
+    ...market("BTCUSDT", 100),
+    book: { bestBid: 99.9, bestAsk: 100.1, observedAt: NOW + 40_000 },
+    fundingHistory: history
+  }], [], NOW + 40_000);
+  assert.equal(replayed.events.filter((event) => event.type === "FUNDING").length, 2);
+  assert.equal(replayed.positions[0].lastFundingTime, secondFunding);
+});
