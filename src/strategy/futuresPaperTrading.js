@@ -193,12 +193,25 @@ function applyFunding(state, position, market, now) {
       marginDebit: round(marginDebit, 8),
       marginAfter: round(position.margin, 8), fundingTime
     });
+
+    // Funding can reduce isolated collateral below maintenance margin even
+    // when no new mark candle has arrived. Recheck at the settlement mark
+    // immediately instead of waiting for the next polling cycle.
+    const direction = position.side === "LONG" ? 1 : -1;
+    const unrealizedAtSettlement = (markPrice - position.entry) * direction * position.remainingQty;
+    const marginBalance = position.margin + unrealizedAtSettlement;
+    const maintenanceMargin = markPrice * position.remainingQty * state.settings.maintenanceMarginRate;
+    if (marginBalance <= maintenanceMargin) {
+      applyExit(state, position, position.remainingQty, markPrice, "LIQUIDATION", fundingTime);
+      return true;
+    }
   }
+  return false;
 }
 
 function updatePosition(state, position, market, now) {
   if (position.dataGapPaused) return;
-  applyFunding(state, position, market, now);
+  if (applyFunding(state, position, market, now)) return;
   const contracts = new Map((market?.candles || []).map((item) => [item.closeTime, item]));
   const availableMarks = Array.isArray(market?.markCandles) ? market.markCandles : [];
   const latestMarkCandle = availableMarks.at(-1);
