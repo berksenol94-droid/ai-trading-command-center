@@ -50,6 +50,10 @@ function safeEqual(left, right) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+export function hasValidPaperAccessToken(provided, expected) {
+  return safeEqual(provided, expected);
+}
+
 export function createPaperSession(secret, now = Date.now()) {
   const expiresAt = Math.floor(now / 1000) + 8 * 60 * 60;
   const payload = String(expiresAt);
