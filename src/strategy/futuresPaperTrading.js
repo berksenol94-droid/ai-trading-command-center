@@ -31,7 +31,10 @@ function record(state, type, message, details = {}) {
 
 function validMarket(market, now, maxAgeMs) {
   const book = market?.book;
+  const markObservedAt = Number(market?.markPriceObservedAt);
   return finitePositive(market?.markPrice) &&
+    Number.isFinite(markObservedAt) && now >= markObservedAt &&
+    now - markObservedAt <= maxAgeMs &&
     book && finitePositive(book.bestBid) && finitePositive(book.bestAsk) &&
     book.bestAsk > book.bestBid &&
     Number.isFinite(book.observedAt) && now >= book.observedAt &&
