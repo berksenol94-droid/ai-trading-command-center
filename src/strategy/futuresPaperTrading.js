@@ -238,12 +238,22 @@ export function processFuturesPaperSnapshot(previous, markets, signals, now = Da
     const market = marketBySymbol[position.symbol];
     if (!market || !validMarket(market, now, state.settings.maxDataAgeMs)) continue;
     position.markPrice = Number(market.markPrice);
-    const fundingTime = Number(market.fundingTime || 0);
-    if (fundingTime > Number(position.lastFundingTime || 0) && fundingTime <= now && Number.isFinite(market.fundingRate)) {
-      const payment = position.markPrice * position.remainingQty * Number(market.fundingRate) *
+    const fundingRows = Array.isArray(market.fundingHistory)
+      ? market.fundingHistory
+      : [{ fundingTime: market.fundingTime, fundingRate: market.fundingRate, markPrice: position.markPrice }];
+    const settlements = fundingRows
+      .filter((row) => Number.isFinite(Number(row?.fundingTime)) &&
+        Number(row.fundingTime) > Number(position.lastFundingTime || 0) &&
+        Number(row.fundingTime) <= now && Number.isFinite(Number(row?.fundingRate)))
+      .sort((a, b) => Number(a.fundingTime) - Number(b.fundingTime));
+    for (const settlement of settlements) {
+      const fundingTime = Number(settlement.fundingTime);
+      const fundingMark = finitePositive(settlement.markPrice)
+        ? Number(settlement.markPrice) : position.markPrice;
+      const payment = fundingMark * position.remainingQty * Number(settlement.fundingRate) *
         (position.side === "LONG" ? 1 : -1);
-      // Binance USDⓈ-M funding is settled against available wallet balance first.
-      // Only an unpaid debit reduces isolated position collateral; credits return to free balance.
+      // Apply every missed settlement in timestamp order. Wallet debits are consumed
+      // first; only the unpaid remainder reduces isolated collateral.
       let walletDelta = 0;
       let isolatedMarginDelta = 0;
       if (payment > 0) {
@@ -262,6 +272,8 @@ export function processFuturesPaperSnapshot(previous, markets, signals, now = Da
       position.lastFundingTime = fundingTime;
       record(state, "FUNDING", position.symbol + " funding settlement", {
         symbol: position.symbol,
+        fundingTime,
+        markPrice: fundingMark,
         amount: round(payment, 6),
         walletDelta: round(walletDelta, 6),
         isolatedMarginDelta: round(isolatedMarginDelta, 6)
