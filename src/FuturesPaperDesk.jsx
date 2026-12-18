@@ -82,6 +82,7 @@ async function fetchFuturesMarkets() {
       };
       return {
         symbol, markPrice,
+        markPriceObservedAt: Number(premium.time),
         fundingRate: Number(latestFunding.fundingRate),
         fundingTime: Number(latestFunding.fundingTime),
         fundingHistory: fundingRows.map((row) => ({
