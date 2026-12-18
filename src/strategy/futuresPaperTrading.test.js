@@ -243,6 +243,8 @@ test("settles funding direction correctly for SHORT: positive rates credit and n
   const initialMargin = opened.positions[0].margin;
   const nextTime = NOW + STEP;
   const receiptMarket = market({ time: nextTime, markPrice: 100 });
+  receiptMarket.candles[0].high = 100.5;
+  receiptMarket.markCandles[0].high = 100.5;
   receiptMarket.funding = [{
     symbol: "BTCUSDT", fundingTime: NOW + 60_000,
     fundingRate: 0.001, markPrice: 100, source: "BINANCE_USDM_FUTURES"
@@ -254,6 +256,8 @@ test("settles funding direction correctly for SHORT: positive rates credit and n
   assert.ok(received.trades[0].fundingPaid < 0);
 
   const paymentMarket = market({ time: nextTime + STEP, markPrice: 100 });
+  paymentMarket.candles[0].high = 100.5;
+  paymentMarket.markCandles[0].high = 100.5;
   paymentMarket.funding = [{
     symbol: "BTCUSDT", fundingTime: NOW + 2 * STEP,
     fundingRate: -0.001, markPrice: 100, source: "BINANCE_USDM_FUTURES"
