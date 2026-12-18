@@ -168,10 +168,12 @@ function applyFunding(state, position, market, now) {
     // Binance first settles funding against the Futures wallet's available
     // balance; only an insufficient wallet balance causes the shortfall to
     // reduce the isolated position margin. Funding receipts increase wallet balance.
+    let walletDebit = 0;
+    let marginDebit = 0;
     if (payment > 0) {
-      const walletDebit = Math.min(state.balance, payment);
+      walletDebit = Math.min(state.balance, payment);
       state.balance -= walletDebit;
-      const marginDebit = payment - walletDebit;
+      marginDebit = payment - walletDebit;
       if (marginDebit > 0) {
         position.margin = Math.max(0, position.margin - marginDebit);
         refreshPositionLiquidationPrice(state, position);
@@ -187,7 +189,8 @@ function applyFunding(state, position, market, now) {
     record(state, "FUNDING", position.symbol + " funding settlement", {
       symbol: position.symbol, side: position.side,
       fundingRate, payment: round(payment, 8),
-      walletDebit: round(Math.min(Math.max(state.balance + (payment > 0 ? Math.min(state.balance, payment) : 0), 0), Math.max(payment, 0)), 8),
+      walletDebit: round(walletDebit, 8),
+      marginDebit: round(marginDebit, 8),
       marginAfter: round(position.margin, 8), fundingTime
     });
   }
