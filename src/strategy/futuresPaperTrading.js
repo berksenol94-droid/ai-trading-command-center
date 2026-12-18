@@ -127,7 +127,7 @@ function closePosition(state, position, rawExit, reason, now) {
   const exitFee = Math.abs(exitPrice * position.remainingQty) * state.settings.feeRate;
   const liquidationFee = reason === "LIQUIDATION" ? Math.abs(exitPrice * position.remainingQty) * state.settings.liquidationFeeRate : 0;
   const released = Math.max(0, position.isolatedWallet + grossPnl - exitFee - liquidationFee);
-  const netPnl = (position.isolatedWallet + grossPnl - exitFee - liquidationFee - position.initialMargin) - Number(position.entryFee || 0) + Number(position.realizedPartialPnl || 0);
+  const netPnl = released - position.initialMargin - Number(position.entryFee || 0) + Number(position.realizedPartialPnl || 0);
   state.freeBalance += released;
   const trade = state.trades.find((t) => t.id === position.tradeId);
   if (trade) {
@@ -139,6 +139,7 @@ function closePosition(state, position, rawExit, reason, now) {
     trade.netPnl = round(netPnl, 6);
     trade.closedAt = new Date(now).toISOString();
     trade.fundingPaid = round(position.fundingPaid, 6);
+    if (reason === "LIQUIDATION") trade.liquidationMarkPrice = round(position.markPrice, 8);
   }
   state.positions = state.positions.filter((p) => p.id !== position.id);
   record(state, reason === "LIQUIDATION" ? "LIQUIDATION" : "EXIT",
@@ -250,8 +251,7 @@ export function processFuturesPaperSnapshot(previous, markets, signals, now = Da
     const maintenance = position.markPrice * position.remainingQty * state.settings.maintenanceMarginRate;
     const liquidationFee = position.markPrice * position.remainingQty * state.settings.liquidationFeeRate;
     if (position.isolatedWallet + unrealized <= maintenance + liquidationFee) {
-      const liq = position.liquidationPrice || position.markPrice;
-      closePosition(state, position, liq, "LIQUIDATION", now);
+      closePosition(state, position, position.markPrice, "LIQUIDATION", now);
       continue;
     }
     const candle = market.lastClosedCandle;
