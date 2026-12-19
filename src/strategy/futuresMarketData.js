@@ -10,6 +10,7 @@ const parseFinite = (value) => {
 };
 
 const positive = (value) => value !== null && value > 0;
+const nonNegative = (value) => value !== null && value >= 0;
 
 export function normalizeUsdtPerpetualFilters(exchangeInfo, symbols) {
   if (!Array.isArray(symbols) || !Array.isArray(exchangeInfo?.symbols)) return {};
@@ -19,22 +20,35 @@ export function normalizeUsdtPerpetualFilters(exchangeInfo, symbols) {
     if (!allowed.has(item?.symbol) || item.status !== "TRADING" ||
         item.contractType !== "PERPETUAL" || item.quoteAsset !== "USDT" ||
         item.marginAsset !== "USDT") continue;
-    const filters = Object.fromEntries((Array.isArray(item.filters) ? item.filters : [])
+    const filterRows = Array.isArray(item.filters) ? item.filters : [];
+    const filters = Object.fromEntries(filterRows
       .filter((filter) => filter && typeof filter.filterType === "string")
       .map((filter) => [filter.filterType, filter]));
+    const priceFilter = filters.PRICE_FILTER;
     const marketLot = filters.MARKET_LOT_SIZE;
     const lot = positive(parseFinite(marketLot?.stepSize)) ? marketLot : filters.LOT_SIZE;
-    const notional = filters.NOTIONAL?.minNotional ?? filters.MIN_NOTIONAL?.notional;
+    const notionalFilter = filters.NOTIONAL;
+    const minNotional = notionalFilter?.minNotional ?? filters.MIN_NOTIONAL?.notional;
+    const maxNotional = notionalFilter?.maxNotional;
     const normalized = {
-      tickSize: parseFinite(filters.PRICE_FILTER?.tickSize),
+      minPrice: parseFinite(priceFilter?.minPrice),
+      maxPrice: parseFinite(priceFilter?.maxPrice),
+      tickSize: parseFinite(priceFilter?.tickSize),
       stepSize: parseFinite(lot?.stepSize),
       minQty: parseFinite(lot?.minQty),
       maxQty: parseFinite(lot?.maxQty),
-      minNotional: parseFinite(notional)
+      minNotional: parseFinite(minNotional),
+      maxNotional: maxNotional === undefined ? null : parseFinite(maxNotional)
     };
-    if (![normalized.tickSize, normalized.stepSize, normalized.minQty,
-      normalized.maxQty, normalized.minNotional].every(positive) ||
-      normalized.maxQty < normalized.minQty) continue;
+    if (!nonNegative(normalized.minPrice) || !positive(normalized.maxPrice) ||
+        !positive(normalized.tickSize) || normalized.maxPrice < normalized.minPrice ||
+        ![normalized.stepSize, normalized.minQty, normalized.maxQty,
+          normalized.minNotional].every(positive) ||
+        normalized.maxQty < normalized.minQty ||
+        (normalized.maxNotional !== null &&
+          (!positive(normalized.maxNotional) || normalized.maxNotional < normalized.minNotional))) {
+      continue;
+    }
     result[item.symbol] = normalized;
   }
   return result;
