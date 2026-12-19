@@ -74,3 +74,18 @@ test("accepts Binance numeric-string bracket fields without coercing invalid typ
   assert.equal(normalized[0].maintMarginRatio, 0.005);
   assert.equal(normalized[1].notionalCap, Infinity);
 });
+
+
+test("tiered liquidation rejects boolean, null and blank position inputs", () => {
+  const base = { side: "LONG", remainingQty: 1, entryPrice: 100, isolatedWallet: 20 };
+  for (const malformed of [
+    { ...base, remainingQty: true },
+    { ...base, entryPrice: false },
+    { ...base, isolatedWallet: null },
+    { ...base, isolatedWallet: "   " }
+  ]) {
+    assert.equal(estimateTieredLiquidationPrice(malformed, tiers), null);
+  }
+  assert.equal(estimateTieredLiquidationPrice(base, tiers, true), null);
+  assert.equal(estimateTieredLiquidationPrice(base, tiers, null), null);
+});
