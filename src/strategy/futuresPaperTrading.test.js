@@ -90,6 +90,22 @@ test("opens a virtual SHORT and places liquidation above entry", () => {
   assert.equal(opened.trades[0].maintenanceMarginRateUsed, FUTURES_PAPER_DEFAULTS.maintenanceMarginRate);
 });
 
+test("fallback liquidation estimate rejects invalid sides and coercible non-numeric fields", () => {
+  const base = { remainingQty: 1, entryPrice: 100, isolatedWallet: 20, side: "LONG" };
+  for (const invalidPosition of [
+    { ...base, side: "BOTH" },
+    { ...base, side: "BUY" },
+    { ...base, remainingQty: true },
+    { ...base, entryPrice: false },
+    { ...base, isolatedWallet: null }
+  ]) {
+    assert.equal(estimateFuturesLiquidationPrice(invalidPosition), null);
+  }
+  assert.equal(estimateFuturesLiquidationPrice(base, true), null);
+  assert.equal(estimateFuturesLiquidationPrice(base, null), null);
+  assert.ok(estimateFuturesLiquidationPrice({ ...base, side: "SHORT" }) > 100);
+});
+
 test("leverage is clamped to a maximum of 5x", () => {
   const state = createFuturesPaperState({ leverage: 25, maxLeverage: 20 });
   assert.equal(state.settings.leverage, 5);
