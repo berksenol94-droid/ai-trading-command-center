@@ -634,16 +634,12 @@ test("uses supplied contract maintenance brackets for position estimates and liq
   assert.equal(position.maintenanceMarginRateUsed, 0.02);
   assert.ok(position.liquidationPrice < position.entryPrice);
 
-  const bracketMark = Math.max(1, position.liquidationPrice - 0.01);
-  const maintenance = bracketMark * position.remainingQty * 0.005;
+  const bracketMark = Math.max(1, position.liquidationPrice - 1);
   const liquidationSnapshot = processFuturesPaperSnapshot(opened, [{
     ...market("BTCUSDT", bracketMark),
     maintenanceMarginBrackets,
     book: { bestBid: bracketMark - 0.1, bestAsk: bracketMark + 0.1, observedAt: NOW + 1 }
   }], [], NOW + 1);
-  if (position.isolatedWallet + (bracketMark - position.entryPrice) * position.remainingQty <=
-      maintenance + bracketMark * position.remainingQty * 0.01) {
-    assert.equal(liquidationSnapshot.positions.length, 0);
-    assert.equal(liquidationSnapshot.trades[0].exitReason, "LIQUIDATION");
-  }
+  assert.equal(liquidationSnapshot.positions.length, 0);
+  assert.equal(liquidationSnapshot.trades[0].exitReason, "LIQUIDATION");
 });
