@@ -7,20 +7,35 @@
  */
 const finite = (value) => typeof value === "number" && Number.isFinite(value);
 
+// Do not let Number(null), Number(false), or Number("") silently become zero.
+// Binance returns numeric strings; accept those only when they are non-empty.
+const parseBracketNumber = (value) => {
+  if (typeof value === "number") return Number.isFinite(value) ? value : NaN;
+  if (typeof value !== "string" || value.trim() === "") return NaN;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : NaN;
+};
+
 export function normalizeMaintenanceMarginBrackets(input) {
   if (!Array.isArray(input) || input.length === 0) return [];
-  const rows = input.map((row) => ({
-    notionalFloor: Number(row?.notionalFloor ?? row?.notionalfloor),
-    notionalCap: row?.notionalCap == null && row?.notionalcap == null
-      ? Infinity
-      : Number(row?.notionalCap ?? row?.notionalcap),
-    maintMarginRatio: Number(row?.maintMarginRatio ?? row?.maintmarginratio),
-    cum: Number(row?.cum ?? 0),
-    initialLeverage: row?.initialLeverage == null ? null : Number(row.initialLeverage)
-  }));
+  const rows = input.map((row) => {
+    const floorValue = row?.notionalFloor ?? row?.notionalfloor;
+    const capValue = row?.notionalCap ?? row?.notionalcap;
+    const ratioValue = row?.maintMarginRatio ?? row?.maintmarginratio;
+    const cumValue = row?.cum === undefined ? 0 : row.cum;
+    const leverageValue = row?.initialLeverage;
+    return {
+      notionalFloor: parseBracketNumber(floorValue),
+      notionalCap: capValue == null ? Infinity : parseBracketNumber(capValue),
+      maintMarginRatio: parseBracketNumber(ratioValue),
+      cum: parseBracketNumber(cumValue),
+      initialLeverage: leverageValue == null ? null : parseBracketNumber(leverageValue)
+    };
+  });
   if (rows.some((row) =>
     !finite(row.notionalFloor) || row.notionalFloor < 0 ||
     !(row.notionalCap > row.notionalFloor) ||
+    !(finite(row.notionalCap) || row.notionalCap === Infinity) ||
     !finite(row.maintMarginRatio) || row.maintMarginRatio < 0 || row.maintMarginRatio >= 1 ||
     !finite(row.cum) || row.cum < 0 ||
     (row.initialLeverage !== null && (!finite(row.initialLeverage) || row.initialLeverage < 1))
