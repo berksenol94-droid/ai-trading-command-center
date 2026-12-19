@@ -473,6 +473,68 @@ test("ignores malformed or future-dated closed candles instead of triggering exi
   }
 });
 
+test("LONG and SHORT funding plus TP1 remain consistent after JSON restore and final close", () => {
+  for (const side of ["LONG", "SHORT"]) {
+    const opened = openFuturesPaperPosition(
+      createFuturesPaperState({ startingBalance: 100 }),
+      market(),
+      signal(side),
+      NOW
+    );
+    const fundingTime = NOW + 10_000;
+    const fundingHistory = [{ fundingTime, fundingRate: 0.0005, markPrice: 100 }];
+    const funded = processFuturesPaperSnapshot(opened, [{
+      ...market("BTCUSDT", 100),
+      markPriceObservedAt: fundingTime,
+      book: { bestBid: 99.9, bestAsk: 100.1, observedAt: fundingTime },
+      fundingHistory
+    }], [], fundingTime);
+    const partialTime = NOW + 300_001;
+    const partialMarket = side === "LONG"
+      ? {
+          ...market("BTCUSDT", 104.5),
+          markPriceObservedAt: partialTime,
+          book: { bestBid: 104.4, bestAsk: 104.6, observedAt: partialTime },
+          lastClosedCandle: { open: 100, high: 105, low: 99.5, close: 104.5, closeTime: partialTime - 1 }
+        }
+      : {
+          ...market("BTCUSDT", 95.5),
+          markPriceObservedAt: partialTime,
+          book: { bestBid: 95.4, bestAsk: 95.6, observedAt: partialTime },
+          lastClosedCandle: { open: 100, high: 100.5, low: 95, close: 95.5, closeTime: partialTime - 1 }
+        };
+    const afterPartial = processFuturesPaperSnapshot(funded, [partialMarket], [], partialTime);
+    assert.equal(afterPartial.positions.length, 1);
+    assert.equal(afterPartial.positions[0].target1Done, true);
+
+    const restored = JSON.parse(JSON.stringify(afterPartial));
+    const replayed = processFuturesPaperSnapshot(restored, [{
+      ...partialMarket,
+      markPriceObservedAt: partialTime + 1,
+      book: { bestBid: partialMarket.book.bestBid, bestAsk: partialMarket.book.bestAsk, observedAt: partialTime + 1 }
+    }], [], partialTime + 1);
+    assert.equal(replayed.positions[0].lastFundingTime, fundingTime);
+    assert.equal(replayed.positions[0].target1Done, true);
+    assert.equal(replayed.events.filter((event) => event.type === "FUNDING").length, 1);
+    assert.equal(replayed.events.filter((event) => event.type === "PARTIAL_EXIT").length, 1);
+
+    const exitPrice = side === "LONG" ? 106 : 94;
+    const closed = closeFuturesPaperPosition(
+      replayed,
+      replayed.positions[0].id,
+      exitPrice,
+      "MANUAL",
+      partialTime + 2
+    );
+    assert.equal(closed.positions.length, 0);
+    assert.ok(
+      Math.abs((closed.freeBalance - 100) - closed.trades[0].netPnl) < 1e-5,
+      side + " funding, TP1, restored state and final close must reconcile"
+    );
+    assert.ok(Math.abs(getFuturesPaperMetrics(closed).equity - closed.freeBalance) < 1e-5);
+  }
+});
+
 test("funding settlement remains idempotent after a JSON persistence round-trip for LONG and SHORT", () => {
   for (const side of ["LONG", "SHORT"]) {
     const opened = openFuturesPaperPosition(
