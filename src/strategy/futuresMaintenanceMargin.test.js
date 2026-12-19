@@ -89,3 +89,18 @@ test("tiered liquidation rejects boolean, null and blank position inputs", () =>
   assert.equal(estimateTieredLiquidationPrice(base, tiers, true), null);
   assert.equal(estimateTieredLiquidationPrice(base, tiers, null), null);
 });
+
+test("rejects maintenance tiers when the required cumulative deduction is missing", () => {
+  const missingCum = [
+    { notionalFloor: 0, notionalCap: 10_000, maintMarginRatio: 0.005 },
+    { notionalFloor: 10_000, notionalCap: 50_000, maintMarginRatio: 0.01, cum: 50 }
+  ];
+  assert.deepEqual(normalizeMaintenanceMarginBrackets(missingCum), []);
+  assert.equal(
+    estimateTieredLiquidationPrice(
+      { side: "LONG", remainingQty: 1, entryPrice: 100, isolatedWallet: 20 },
+      missingCum
+    ),
+    null
+  );
+});
