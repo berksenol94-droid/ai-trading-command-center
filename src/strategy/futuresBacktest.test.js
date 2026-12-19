@@ -182,3 +182,14 @@ test("rejects invalid risk, margin and position-count settings", () => {
   assert.throws(() => runFuturesBacktest({ candlesBySymbol, settings: { maxOpenPositions: 0 } }), /settings are invalid/);
   assert.throws(() => runFuturesBacktest({ candlesBySymbol, settings: { maintenanceMarginRate: 0.9, liquidationFeeRate: 0.2 } }), /settings are invalid/);
 });
+
+
+test("does not substitute contract close for a missing historical funding settlement mark price", () => {
+  const result = runFuturesBacktest({
+    candlesBySymbol: { BTCUSDT: bars([[100,101,99,100],[100,101,99,100],[100,101,99,100]]) },
+    signalsBySymbol: { BTCUSDT: [longSignal(T + 300000 - 1)] },
+    fundingBySymbol: { BTCUSDT: [{ fundingTime: T + 300000 + 1, fundingRate: 0.001 }] }
+  });
+  assert.equal(result.metrics.fundingNetPaid, 0);
+  assert.equal(result.trades[0].fundingPaid, 0);
+});
