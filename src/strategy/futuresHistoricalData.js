@@ -41,7 +41,9 @@ export function normalizeFundingSettlementRows(rows, { startTime = -Infinity, en
 export function isValidFuturesCandle(candle, intervalMs, now = Infinity) {
   if (!candle || ![candle.openTime, candle.closeTime, candle.open, candle.high,
     candle.low, candle.close, candle.volume].every(finite)) return false;
-  return candle.openTime >= 0 && candle.closeTime > candle.openTime &&
+  return Number.isSafeInteger(candle.openTime) &&
+    Number.isSafeInteger(candle.closeTime) &&
+    candle.openTime >= 0 && candle.closeTime > candle.openTime &&
     candle.open > 0 && candle.high > 0 && candle.low > 0 && candle.close > 0 &&
     candle.high >= Math.max(candle.open, candle.close, candle.low) &&
     candle.low <= Math.min(candle.open, candle.close, candle.high) &&
@@ -51,13 +53,12 @@ export function isValidFuturesCandle(candle, intervalMs, now = Infinity) {
     candle.closeTime < now;
 }
 
-function normalizeKline(row, intervalMs) {
+export function normalizeFuturesKlineRow(row, intervalMs) {
   if (!Array.isArray(row) || row.length < 7) return null;
-  const candle = {
-    openTime: Number(row[0]), open: Number(row[1]), high: Number(row[2]),
-    low: Number(row[3]), close: Number(row[4]), volume: Number(row[5]),
-    closeTime: Number(row[6])
-  };
+  const values = row.slice(0, 7).map(parseFiniteNumber);
+  if (values.some((value) => value === null)) return null;
+  const [openTime, open, high, low, close, volume, closeTime] = values;
+  const candle = { openTime, open, high, low, close, volume, closeTime };
   if (!isValidFuturesCandle(candle, intervalMs)) return null;
   return candle;
 }
@@ -143,7 +144,7 @@ async function fetchKlines({ fetchImpl, baseUrl, symbol, interval, startTime, en
     if (!rows.length) break;
     let lastOpen = cursor - 1;
     for (const row of rows) {
-      const candle = normalizeKline(row, intervalMs);
+      const candle = normalizeFuturesKlineRow(row, intervalMs);
       if (!candle || candle.openTime < startTime || candle.openTime > endTime ||
           candle.openTime % intervalMs !== 0 || candle.closeTime !== candle.openTime + intervalMs - 1 ||
           candle.closeTime > endTime) continue;
