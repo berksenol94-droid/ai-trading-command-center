@@ -249,4 +249,204 @@ export function openFuturesPaperPosition(stateInput, market, signal, now = Date.
     stop, target1, target2, target1Done: false,
     openedAt: new Date(now).toISOString(),
     liquidationPrice: null,
-    
+    liquidationEstimateType: maintenanceMarginBrackets.length ? "CONTRACT_BRACKET_ESTIMATE" : "FIXED_MMR_APPROXIMATION",
+    maintenanceMarginBrackets: maintenanceMarginBrackets.length ? maintenanceMarginBrackets : null,
+    maintenanceMarginRateUsed: entryBracket?.maintMarginRatio ?? state.settings.maintenanceMarginRate,
+    lastFundingTime: Number(market.fundingTime || 0),
+    lastProcessedCandleCloseTime: Number(market.lastClosedCandle?.closeTime || 0)
+  };
+  position.liquidationPrice = estimateFuturesLiquidationPrice(position, state.settings.maintenanceMarginRate, maintenanceMarginBrackets);
+  if (maintenanceMarginBrackets.length && (!entryBracket || !finitePositive(position.liquidationPrice))) return state;
+  state.freeBalance -= initialMargin + entryFee;
+  state.positions.push(position);
+  state.trades.unshift({
+    id: tradeId, symbol: market.symbol, side, status: "OPEN",
+    leverage, marginMode: "ISOLATED", entryPrice: round(entryPrice, 8),
+    quantity: round(quantity, 10), notional: round(positionNotional, 4),
+    initialMargin: round(initialMargin, 4), entryFee: round(entryFee, 6),
+    riskBudget: round(riskBudget, 4), stop: round(stop, 8),
+    target1: round(target1, 8), target2: round(target2, 8),
+    liquidationPrice: position.liquidationPrice,
+    liquidationEstimateType: position.liquidationEstimateType,
+    maintenanceMarginRateUsed: position.maintenanceMarginRateUsed,
+    netRewardRisk: round(netRR, 3),
+    openedAt: position.openedAt
+  });
+  record(state, "ENTRY", market.symbol + " " + side + " " + leverage + "x isolated paper position opened",
+    { symbol: market.symbol, side, leverage, quantity: round(quantity, 10), entryPrice: round(entryPrice, 8), liquidationPrice: position.liquidationPrice });
+  return state;
+}
+
+
+export function closeFuturesPaperPosition(stateInput, positionId, exitPrice, reason = "MANUAL", now = Date.now()) {
+  if (!finitePositive(exitPrice)) return structuredClone(stateInput);
+  const state = structuredClone(stateInput);
+  const position = state.positions.find((item) => item.id === positionId);
+  if (!position) return state;
+  closePosition(state, position, Number(exitPrice), reason, now);
+  return state;
+}
+
+export function closeFuturesPaperPositionFromMarket(stateInput, positionId, market, now = Date.now()) {
+  const position = stateInput.positions.find((item) => item.id === positionId);
+  if (!position || market?.symbol !== position.symbol ||
+      !validMarket(market, now, stateInput.settings.maxDataAgeMs)) {
+    return structuredClone(stateInput);
+  }
+  return closeFuturesPaperPosition(stateInput, positionId, Number(market.markPrice), "MANUAL", now);
+}
+
+export function processFuturesPaperSnapshot(previous, markets, signals, now = Date.now()) {
+  const state = structuredClone(previous);
+  state.settings.leverage = Math.min(5, Math.max(1, Number(state.settings.leverage) || 5));
+  const today = dayKey(now);
+  if (state.day !== today) {
+    state.day = today;
+    state.dayStartEquity = getFuturesPaperMetrics(state).equity;
+  }
+  const marketBySymbol = Object.fromEntries(markets.map((m) => [m.symbol, m]));
+  for (const position of [...state.positions]) {
+    const market = marketBySymbol[position.symbol];
+    if (!market || !validMarket(market, now, state.settings.maxDataAgeMs)) continue;
+    if (market.maintenanceMarginBrackets != null &&
+        !normalizeMaintenanceMarginBrackets(market.maintenanceMarginBrackets).length) continue;
+    const currentTiers = normalizeMaintenanceMarginBrackets(market.maintenanceMarginBrackets || position.maintenanceMarginBrackets);
+    if (currentTiers.length &&
+        !selectMaintenanceMarginBracket(currentTiers, Number(market.markPrice) * position.remainingQty)) continue;
+    position.markPrice = Number(market.markPrice);
+    const fundingRows = Array.isArray(market.fundingHistory)
+      ? market.fundingHistory
+      : [{
+          fundingTime: market.fundingTime,
+          fundingRate: market.fundingRate,
+          // A current mark snapshot is not proof of the historical settlement
+          // mark. Require an explicitly supplied settlement-specific value.
+          markPrice: market.settlementMarkPrice
+        }];
+    const settlements = fundingRows
+      .filter((row) => finiteNumericValue(row?.fundingTime) &&
+        Number.isSafeInteger(Number(row.fundingTime)) && Number(row.fundingTime) > 0 &&
+        Number(row.fundingTime) > Number(position.lastFundingTime || 0) &&
+        Number(row.fundingTime) <= now && finiteNumericValue(row?.fundingRate))
+      .sort((a, b) => Number(a.fundingTime) - Number(b.fundingTime));
+    for (const settlement of settlements) {
+      const fundingTime = Number(settlement.fundingTime);
+      // Historical funding is charged against the settlement's associated mark
+      // price. Never substitute the current mark: that would rewrite past cashflows.
+      if (!finitePositive(settlement.markPrice)) break;
+      const fundingMark = Number(settlement.markPrice);
+      const settlementTiers = normalizeMaintenanceMarginBrackets(market.maintenanceMarginBrackets || position.maintenanceMarginBrackets);
+      const settlementBracket = selectMaintenanceMarginBracket(settlementTiers, fundingMark * position.remainingQty);
+      if (settlementTiers.length && !settlementBracket) break;
+      const payment = fundingMark * position.remainingQty * Number(settlement.fundingRate) *
+        (position.side === "LONG" ? 1 : -1);
+      // Apply every missed settlement in timestamp order. Wallet debits are consumed
+      // first; only the unpaid remainder reduces isolated collateral.
+      let walletDelta = 0;
+      let isolatedMarginDelta = 0;
+      if (payment > 0) {
+        const walletPayment = Math.min(state.freeBalance, payment);
+        state.freeBalance -= walletPayment;
+        position.fundingPaidFromWallet += walletPayment;
+        walletDelta = -walletPayment;
+        isolatedMarginDelta = -(payment - walletPayment);
+        position.isolatedWallet += isolatedMarginDelta;
+      } else if (payment < 0) {
+        state.freeBalance += -payment;
+        position.fundingPaidFromWallet += payment;
+        walletDelta = -payment;
+      }
+      position.fundingPaid += payment;
+      position.lastFundingTime = fundingTime;
+      record(state, "FUNDING", position.symbol + " funding settlement", {
+        symbol: position.symbol,
+        fundingTime,
+        markPrice: fundingMark,
+        amount: round(payment, 6),
+        walletDelta: round(walletDelta, 6),
+        isolatedMarginDelta: round(isolatedMarginDelta, 6)
+      });
+
+      // A funding debit can exhaust isolated collateral. Evaluate maintenance
+      // immediately at the settlement's associated mark price before applying
+      // any later missed settlement to a position that should already be closed.
+      const settlementUnrealized = (fundingMark - position.entryPrice) *
+        (position.side === "LONG" ? 1 : -1) * position.remainingQty;
+      const settlementMaintenance = settlementBracket
+        ? calculateMaintenanceMargin(fundingMark * position.remainingQty, settlementBracket)
+        : fundingMark * position.remainingQty * state.settings.maintenanceMarginRate;
+      const settlementLiquidationFee = fundingMark * position.remainingQty * state.settings.liquidationFeeRate;
+      if (position.isolatedWallet + settlementUnrealized <= settlementMaintenance + settlementLiquidationFee) {
+        position.markPrice = fundingMark;
+        closePosition(state, position, fundingMark, "LIQUIDATION", fundingTime);
+        break;
+      }
+    }
+    if (!state.positions.some((item) => item.id === position.id)) continue;
+    const unrealized = (position.markPrice - position.entryPrice) *
+      (position.side === "LONG" ? 1 : -1) * position.remainingQty;
+    const activeTiers = normalizeMaintenanceMarginBrackets(market.maintenanceMarginBrackets || position.maintenanceMarginBrackets);
+    const activeBracket = selectMaintenanceMarginBracket(activeTiers, position.markPrice * position.remainingQty);
+    if (activeTiers.length && !activeBracket) continue;
+    const maintenance = activeBracket
+      ? calculateMaintenanceMargin(position.markPrice * position.remainingQty, activeBracket)
+      : position.markPrice * position.remainingQty * state.settings.maintenanceMarginRate;
+    if (activeBracket) position.maintenanceMarginRateUsed = activeBracket.maintMarginRatio;
+    const liquidationFee = position.markPrice * position.remainingQty * state.settings.liquidationFeeRate;
+    if (position.isolatedWallet + unrealized <= maintenance + liquidationFee) {
+      closePosition(state, position, position.markPrice, "LIQUIDATION", now);
+      continue;
+    }
+    const candle = market.lastClosedCandle;
+    if (validClosedCandle(candle, now, position.lastProcessedCandleCloseTime)) {
+      position.lastProcessedCandleCloseTime = Number(candle.closeTime);
+      const long = position.side === "LONG";
+      const stopHit = long ? candle.low <= position.stop : candle.high >= position.stop;
+      const tp1Hit = !position.target1Done && (long ? candle.high >= position.target1 : candle.low <= position.target1);
+      const tp2Hit = long ? candle.high >= position.target2 : candle.low <= position.target2;
+      if (stopHit) closePosition(state, position, position.stop, "STOP_LOSS", now);
+      else if (tp2Hit) closePosition(state, position, position.target2, "TAKE_PROFIT_2", now);
+      else if (tp1Hit) {
+        const qty = position.remainingQty * 0.5;
+        const exit = position.side === "LONG" ? position.target1 * (1 - state.settings.slippageRate) : position.target1 * (1 + state.settings.slippageRate);
+        const pnl = (exit - position.entryPrice) * (long ? 1 : -1) * qty;
+        const fee = exit * qty * state.settings.feeRate;
+        // Release the proportional share of current isolated collateral, not
+        // original margin: funding debits may already have reduced this wallet.
+        const releasedMargin = position.isolatedWallet * (qty / position.remainingQty);
+        state.freeBalance += Math.max(0, releasedMargin + pnl - fee);
+        position.isolatedWallet -= releasedMargin;
+        // Keep initialMargin immutable as the original trade-level capital basis.
+        // Track returned collateral separately so final trade PnL reconciles
+        // across partial and final exits.
+        position.releasedPartialMargin = Number(position.releasedPartialMargin || 0) + releasedMargin;
+        position.realizedPartialPnl = Number(position.realizedPartialPnl || 0) + pnl - fee;
+        position.remainingQty -= qty;
+        position.target1Done = true;
+        position.stop = position.entryPrice;
+        const trade = state.trades.find((t) => t.id === position.tradeId);
+        if (trade) trade.partialExit = { price: round(exit, 8), quantity: round(qty, 10), pnl: round(pnl - fee, 6) };
+        record(state, "PARTIAL_EXIT", position.symbol + " TP1; stop moved to entry", { symbol: position.symbol });
+      }
+    }
+    position.liquidationPrice = estimateFuturesLiquidationPrice(position, state.settings.maintenanceMarginRate, activeTiers);
+  }
+  if (state.enabled && state.positions.length < state.settings.maxOpenPositions) {
+    const loss = state.dayStartEquity - getFuturesPaperMetrics(state).equity;
+    if (loss < state.dayStartEquity * state.settings.dailyLossLimit) {
+      state.lastSignalCandleBySymbol ||= {};
+      for (const signal of signals.filter((s) => ["LONG", "SHORT"].includes(s.decision) && s.tradePlan)) {
+        const market = marketBySymbol[signal.symbol];
+        const candleTime = Number(signal.signalCandleCloseTime || market?.lastClosedCandle?.closeTime || now);
+        if (!market || !candleTime || candleTime <= Number(state.lastSignalCandleBySymbol[signal.symbol] || 0)) continue;
+        state.lastSignalCandleBySymbol[signal.symbol] = candleTime;
+        const next = openFuturesPaperPosition(state, market, signal, now);
+        if (next.positions.length > state.positions.length) {
+          Object.assign(state, next);
+          break;
+        }
+      }
+    }
+  }
+  return state;
+}
