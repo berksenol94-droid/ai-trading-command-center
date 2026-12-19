@@ -54,13 +54,15 @@ function validMarket(market, now, maxAgeMs) {
 }
 
 function validClosedCandle(candle, now, lastProcessedCloseTime = 0) {
-  if (!candle) return false;
+  if (!candle || ![candle.open, candle.high, candle.low, candle.close, candle.closeTime]
+    .every(finiteNumericValue)) return false;
   const open = Number(candle.open);
   const high = Number(candle.high);
   const low = Number(candle.low);
   const close = Number(candle.close);
   const closeTime = Number(candle.closeTime);
-  return [open, high, low, close, closeTime].every(Number.isFinite) &&
+  return [open, high, low, close].every(Number.isFinite) &&
+    Number.isSafeInteger(closeTime) &&
     open > 0 && high > 0 && low > 0 && close > 0 &&
     high >= Math.max(open, close, low) &&
     low <= Math.min(open, close, high) &&
