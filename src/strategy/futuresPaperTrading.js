@@ -236,6 +236,7 @@ export function openFuturesPaperPosition(stateInput, market, signal, now = Date.
     lastProcessedCandleCloseTime: Number(market.lastClosedCandle?.closeTime || 0)
   };
   position.liquidationPrice = estimateFuturesLiquidationPrice(position, state.settings.maintenanceMarginRate, maintenanceMarginBrackets);
+  if (maintenanceMarginBrackets.length && (!entryBracket || !finitePositive(position.liquidationPrice))) return state;
   state.freeBalance -= initialMargin + entryFee;
   state.positions.push(position);
   state.trades.unshift({
@@ -302,6 +303,9 @@ export function processFuturesPaperSnapshot(previous, markets, signals, now = Da
       const fundingTime = Number(settlement.fundingTime);
       const fundingMark = finitePositive(settlement.markPrice)
         ? Number(settlement.markPrice) : position.markPrice;
+      const settlementTiers = normalizeMaintenanceMarginBrackets(market.maintenanceMarginBrackets || position.maintenanceMarginBrackets);
+      const settlementBracket = selectMaintenanceMarginBracket(settlementTiers, fundingMark * position.remainingQty);
+      if (settlementTiers.length && !settlementBracket) break;
       const payment = fundingMark * position.remainingQty * Number(settlement.fundingRate) *
         (position.side === "LONG" ? 1 : -1);
       // Apply every missed settlement in timestamp order. Wallet debits are consumed
@@ -336,8 +340,6 @@ export function processFuturesPaperSnapshot(previous, markets, signals, now = Da
       // any later missed settlement to a position that should already be closed.
       const settlementUnrealized = (fundingMark - position.entryPrice) *
         (position.side === "LONG" ? 1 : -1) * position.remainingQty;
-      const settlementTiers = normalizeMaintenanceMarginBrackets(market.maintenanceMarginBrackets || position.maintenanceMarginBrackets);
-      const settlementBracket = selectMaintenanceMarginBracket(settlementTiers, fundingMark * position.remainingQty);
       const settlementMaintenance = settlementBracket
         ? calculateMaintenanceMargin(fundingMark * position.remainingQty, settlementBracket)
         : fundingMark * position.remainingQty * state.settings.maintenanceMarginRate;
@@ -353,6 +355,7 @@ export function processFuturesPaperSnapshot(previous, markets, signals, now = Da
       (position.side === "LONG" ? 1 : -1) * position.remainingQty;
     const activeTiers = normalizeMaintenanceMarginBrackets(market.maintenanceMarginBrackets || position.maintenanceMarginBrackets);
     const activeBracket = selectMaintenanceMarginBracket(activeTiers, position.markPrice * position.remainingQty);
+    if (activeTiers.length && !activeBracket) continue;
     const maintenance = activeBracket
       ? calculateMaintenanceMargin(position.markPrice * position.remainingQty, activeBracket)
       : position.markPrice * position.remainingQty * state.settings.maintenanceMarginRate;
