@@ -643,3 +643,33 @@ test("uses supplied contract maintenance brackets for position estimates and liq
   assert.equal(liquidationSnapshot.positions.length, 0);
   assert.equal(liquidationSnapshot.trades[0].exitReason, "LIQUIDATION");
 });
+
+
+test("fails closed when a supplied maintenance bracket schedule is malformed", () => {
+  const malformedBrackets = [
+    { notionalFloor: 0, notionalCap: 10, maintMarginRatio: 0.005, cum: 0 },
+    { notionalFloor: 11, notionalCap: 100, maintMarginRatio: 0.01, cum: 0 }
+  ];
+  const rejected = openFuturesPaperPosition(
+    createFuturesPaperState({ startingBalance: 100 }),
+    { ...market(), maintenanceMarginBrackets: malformedBrackets },
+    signal("LONG"),
+    NOW
+  );
+  assert.equal(rejected.positions.length, 0);
+
+  const opened = openFuturesPaperPosition(
+    createFuturesPaperState({ startingBalance: 100 }),
+    market(),
+    signal("LONG"),
+    NOW
+  );
+  const invalidSnapshot = processFuturesPaperSnapshot(opened, [{
+    ...market("BTCUSDT", 99),
+    maintenanceMarginBrackets: malformedBrackets,
+    markPriceObservedAt: NOW + 1,
+    book: { bestBid: 98.9, bestAsk: 99.1, observedAt: NOW + 1 }
+  }], [], NOW + 1);
+  assert.equal(invalidSnapshot.positions.length, 1);
+  assert.equal(invalidSnapshot.positions[0].markPrice, opened.positions[0].markPrice);
+});
