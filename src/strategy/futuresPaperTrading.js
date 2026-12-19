@@ -162,7 +162,8 @@ function closePosition(state, position, rawExit, reason, now) {
   const exitFee = Math.abs(exitPrice * position.remainingQty) * state.settings.feeRate;
   const liquidationFee = reason === "LIQUIDATION" ? Math.abs(exitPrice * position.remainingQty) * state.settings.liquidationFeeRate : 0;
   const released = Math.max(0, position.isolatedWallet + grossPnl - exitFee - liquidationFee);
-  const netPnl = released - position.initialMargin - Number(position.entryFee || 0) +
+  const netPnl = released + Number(position.releasedPartialMargin || 0) -
+    position.initialMargin - Number(position.entryFee || 0) +
     Number(position.realizedPartialPnl || 0) - Number(position.fundingPaidFromWallet || 0);
   state.freeBalance += released;
   const trade = state.trades.find((t) => t.id === position.tradeId);
@@ -231,6 +232,7 @@ export function openFuturesPaperPosition(stateInput, market, signal, now = Date.
     initialQty: quantity, remainingQty: quantity,
     initialMargin, isolatedWallet: initialMargin,
     entryFee, fundingPaid: 0, fundingPaidFromWallet: 0, realizedPartialPnl: 0,
+    releasedPartialMargin: 0,
     stop, target1, target2, target1Done: false,
     openedAt: new Date(now).toISOString(),
     liquidationPrice: null,
@@ -393,10 +395,12 @@ export function processFuturesPaperSnapshot(previous, markets, signals, now = Da
         // Release the proportional share of current isolated collateral, not
         // original margin: funding debits may already have reduced this wallet.
         const releasedMargin = position.isolatedWallet * (qty / position.remainingQty);
-        const releasedInitialMargin = position.initialMargin * (qty / position.remainingQty);
         state.freeBalance += Math.max(0, releasedMargin + pnl - fee);
         position.isolatedWallet -= releasedMargin;
-        position.initialMargin -= releasedInitialMargin;
+        // Keep initialMargin immutable as the original trade-level capital basis.
+        // Track returned collateral separately so final trade PnL reconciles
+        // across partial and final exits.
+        position.releasedPartialMargin = Number(position.releasedPartialMargin || 0) + releasedMargin;
         position.realizedPartialPnl = Number(position.realizedPartialPnl || 0) + pnl - fee;
         position.remainingQty -= qty;
         position.target1Done = true;
