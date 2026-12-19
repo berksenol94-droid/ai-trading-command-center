@@ -89,7 +89,8 @@ async function fetchFuturesMarkets() {
           fundingTime: Number(row.fundingTime),
           fundingRate: Number(row.fundingRate),
           markPrice: Number(row.markPrice)
-        })).filter((row) => Number.isFinite(row.fundingTime) && Number.isFinite(row.fundingRate)),
+        })).filter((row) => Number.isFinite(row.fundingTime) &&
+          Number.isFinite(row.fundingRate) && Number.isFinite(row.markPrice) && row.markPrice > 0),
         book: { bestBid, bestAsk, observedAt: now },
         lastClosedCandle,
         timeframes: signalMarket.timeframes,
