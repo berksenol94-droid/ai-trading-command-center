@@ -12,7 +12,10 @@ import {
 } from "./futuresPaperTrading.js";
 
 const NOW = Date.parse("2026-12-17T20:00:00.000Z");
-const filters = { stepSize: 0.001, minQty: 0.001, maxQty: 1000, minNotional: 5 };
+const filters = {
+  minPrice: 0.01, maxPrice: 1_000_000, tickSize: 0.01,
+  stepSize: 0.001, minQty: 0.001, maxQty: 1000, minNotional: 5
+};
 function market(symbol = "BTCUSDT", price = 100) {
   return {
     symbol,
@@ -34,6 +37,23 @@ function signal(side = "LONG") {
       : { stop: 102, target1: 96, target2: 92 }
   };
 }
+
+
+test("rejects paper entries outside PRICE_FILTER bounds and above NOTIONAL max", () => {
+  const state = createFuturesPaperState();
+  const belowMin = market("BTCUSDT", 100);
+  belowMin.exchangeFilters = { ...filters, minPrice: 1000 };
+  assert.equal(openFuturesPaperPosition(state, belowMin, signal("LONG"), NOW).positions.length, 0);
+
+  const aboveMax = market("BTCUSDT", 100);
+  aboveMax.exchangeFilters = { ...filters, maxPrice: 100 };
+  aboveMax.book.bestAsk = 101;
+  assert.equal(openFuturesPaperPosition(state, aboveMax, signal("LONG"), NOW).positions.length, 0);
+
+  const maxNotional = market("BTCUSDT", 100);
+  maxNotional.exchangeFilters = { ...filters, maxNotional: 10 };
+  assert.equal(openFuturesPaperPosition(state, maxNotional, signal("LONG"), NOW).positions.length, 0);
+});
 
 test("manual market close rejects stale, future-dated and mismatched market snapshots", () => {
   const opened = openFuturesPaperPosition(createFuturesPaperState(), market(), signal("LONG"), NOW);
