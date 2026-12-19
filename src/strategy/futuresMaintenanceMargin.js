@@ -26,7 +26,7 @@ export function normalizeMaintenanceMarginBrackets(input) {
     const leverageValue = row?.initialLeverage;
     return {
       notionalFloor: parseBracketNumber(floorValue),
-      notionalCap: capValue == null ? Infinity : parseBracketNumber(capValue),
+      notionalCap: capValue == null || capValue === Infinity ? Infinity : parseBracketNumber(capValue),
       maintMarginRatio: parseBracketNumber(ratioValue),
       cum: parseBracketNumber(cumValue),
       initialLeverage: leverageValue == null ? null : parseBracketNumber(leverageValue)
