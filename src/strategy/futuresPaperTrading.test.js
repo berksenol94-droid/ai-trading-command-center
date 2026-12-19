@@ -842,3 +842,69 @@ test("trade net PnL reconciles wallet after TP1, funding and final close", () =>
     (closed.freeBalance - startingBalance) - closed.trades[0].netPnl
   ) < 1e-6, `wallet delta ${closed.freeBalance - startingBalance} != net PnL ${closed.trades[0].netPnl}`);
 });
+
+
+test("TP1 followed by later funding still reconciles after JSON restore for LONG and SHORT",
+  for (const side of ["LONG", "SHORT"]) {
+    const startingBalance = 100;
+    const opened = openFuturesPaperPosition(
+      createFuturesPaperState({ startingBalance }), market(), signal(side), NOW
+    );
+    assert.equal(opened.positions.length, 1);
+
+    const partialTime = NOW + 300_001;
+    const partialMarket = side === "LONG"
+      ? {
+          ...market("BTCUSDT", 104.5),
+          markPriceObservedAt: partialTime,
+          book: { bestBid: 104.4, bestAsk: 104.6, observedAt: partialTime },
+          lastClosedCandle: {
+            open: 100, high: 105, low: 99.5, close: 104.5,
+            closeTime: partialTime - 1
+          }
+        }
+      : {
+          ...market("BTCUSDT", 95.5),
+          markPriceObservedAt: partialTime,
+          book: { bestBid: 95.4, bestAsk: 95.6, observedAt: partialTime },
+          lastClosedCandle: {
+            open: 100, high: 100.5, low: 95, close: 95.5,
+            closeTime: partialTime - 1
+          }
+        };
+    const afterPartial = processFuturesPaperSnapshot(opened, [partialMarket], [], partialTime);
+    assert.equal(afterPartial.positions.length, 1, side + " retains runner after TP1");
+    assert.equal(afterPartial.positions[0].target1Done, true);
+
+    const fundingTime = partialTime + 1_000;
+    const funded = processFuturesPaperSnapshot(afterPartial, [{
+      ...market("BTCUSDT", side === "LONG" ? 104.5 : 95.5),
+      markPriceObservedAt: fundingTime,
+      book: {
+        bestBid: side === "LONG" ? 104.4 : 95.4,
+        bestAsk: side === "LONG" ? 104.6 : 95.6,
+        observedAt: fundingTime
+      },
+      fundingHistory: [{
+        fundingTime,
+        fundingRate: 0.001,
+        markPrice: side === "LONG" ? 104.5 : 95.5
+      }]
+    }], [], fundingTime);
+    assert.equal(funded.positions.length, 1, side + " remains open after post-TP1 funding");
+    assert.equal(funded.events.filter((event) => event.type === "FUNDING").length, 1);
+
+    const restored = JSON.parse(JSON.stringify(funded));
+    const closeTime = fundingTime + 1_000;
+    const closePrice = side === "LONG" ? 106 : 94;
+    const closed = closeFuturesPaperPosition(
+      restored, restored.positions[0].id, closePrice, "MANUAL", closeTime
+    );
+    assert.equal(closed.positions.length, 0);
+    assert.ok(
+      Math.abs((closed.freeBalance - startingBalance) - closed.trades[0].netPnl) < 1e-5,
+      side + " TP1 then funding then restored final close must reconcile exactly once"
+    );
+    assert.ok(Math.abs(getFuturesPaperMetrics(closed).equity - closed.freeBalance) < 1e-5);
+  }
+});
