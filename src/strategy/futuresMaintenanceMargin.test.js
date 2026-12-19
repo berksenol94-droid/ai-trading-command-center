@@ -50,3 +50,27 @@ test("tiered liquidation fails closed for malformed tiers and invalid positions"
   assert.equal(estimateTieredLiquidationPrice({ side: "BOTH", remainingQty: 1, entryPrice: 10, isolatedWallet: 1 }, tiers), null);
   assert.equal(estimateTieredLiquidationPrice({ side: "LONG", remainingQty: 0, entryPrice: 10, isolatedWallet: 1 }, tiers), null);
 });
+
+
+test("rejects null, blank and boolean values in required maintenance bracket fields", () => {
+  for (const malformed of [
+    { ...tiers[0], notionalFloor: null },
+    { ...tiers[0], notionalFloor: "   " },
+    { ...tiers[0], notionalCap: false },
+    { ...tiers[0], maintMarginRatio: true },
+    { ...tiers[0], cum: "" },
+    { ...tiers[0], cum: null }
+  ]) {
+    assert.deepEqual(normalizeMaintenanceMarginBrackets([malformed]), []);
+  }
+});
+
+test("accepts Binance numeric-string bracket fields without coercing invalid types", () => {
+  const normalized = normalizeMaintenanceMarginBrackets([
+    { notionalFloor: "0", notionalCap: "10000", maintMarginRatio: "0.005", cum: "0" },
+    { notionalFloor: "10000", notionalCap: null, maintMarginRatio: "0.01", cum: "50" }
+  ]);
+  assert.equal(normalized.length, 2);
+  assert.equal(normalized[0].maintMarginRatio, 0.005);
+  assert.equal(normalized[1].notionalCap, Infinity);
+});
