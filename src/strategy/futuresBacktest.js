@@ -128,7 +128,8 @@ export function runFuturesBacktest({
     return [s, map];
   }));
   const funding = Object.fromEntries(symbols.map(s => [s,
-    [...(fundingBySymbol[s] || [])].filter(x => finite(x.fundingTime) && finite(x.fundingRate))
+    [...(fundingBySymbol[s] || [])].filter(x => finite(x.fundingTime) && Number.isInteger(x.fundingTime) &&
+      finite(x.fundingRate) && finite(x.markPrice) && x.markPrice > 0)
       .sort((a, b) => a.fundingTime - b.fundingTime)
   ]));
   const timeline = [...new Set(symbols.flatMap(s => bars[s].map(b => b.closeTime)))]
@@ -259,7 +260,7 @@ export function runFuturesBacktest({
     for (const p of [...positions]) {
       for (const row of funding[p.symbol]) {
         if (row.fundingTime <= p.lastFundingTime || row.fundingTime > time) continue;
-        const mark = finite(row.markPrice) && row.markPrice > 0 ? row.markPrice : marks[p.symbol];
+        const mark = row.markPrice;
         if (!finite(mark) || mark <= 0) continue;
         const payment = direction(p.side) * row.fundingRate * mark * p.qty;
         p.margin -= payment;
