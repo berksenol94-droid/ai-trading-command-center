@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fetchFuturesHistoricalData, buildFuturesHistoricalSignals, isValidFuturesCandle, normalizeFundingSettlementRows } from "./futuresHistoricalData.js";
+import { fetchFuturesHistoricalData, buildFuturesHistoricalSignals, isValidFuturesCandle, normalizeFundingSettlementRows, normalizeFuturesKlineRow } from "./futuresHistoricalData.js";
 
 const INTERVAL = 300000;
 const T = Date.UTC(2026, 0, 1);
@@ -210,6 +210,32 @@ test("funding history rejects null, empty, non-integer timestamps and missing se
   }]);
 });
 
+
+
+test("historical kline row normalization rejects coercible malformed fields and fractional timestamps", () => {
+  const valid = row(T);
+  assert.deepEqual(normalizeFuturesKlineRow(valid, INTERVAL), {
+    openTime: T, open: 100, high: 101, low: 99, close: 100.2,
+    volume: 10, closeTime: T + INTERVAL - 1
+  });
+  for (const malformed of [null, false, true, "", "   "]) {
+    const badPrice = [...valid];
+    badPrice[1] = malformed;
+    assert.equal(normalizeFuturesKlineRow(badPrice, INTERVAL), null);
+    const badVolume = [...valid];
+    badVolume[5] = malformed;
+    assert.equal(normalizeFuturesKlineRow(badVolume, INTERVAL), null);
+    const badTimestamp = [...valid];
+    badTimestamp[0] = malformed;
+    assert.equal(normalizeFuturesKlineRow(badTimestamp, INTERVAL), null);
+  }
+  const fractionalOpen = [...valid];
+  fractionalOpen[0] = T + 0.5;
+  assert.equal(normalizeFuturesKlineRow(fractionalOpen, INTERVAL), null);
+  const fractionalClose = [...valid];
+  fractionalClose[6] = T + INTERVAL - 0.5;
+  assert.equal(normalizeFuturesKlineRow(fractionalClose, INTERVAL), null);
+});
 
 test("normalizes dashboard funding rows without accepting null, blank or boolean coercions", () => {
   const rows = normalizeFundingSettlementRows([
