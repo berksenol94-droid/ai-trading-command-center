@@ -27,17 +27,24 @@ async function getJson(path) {
 function parseFilters(exchangeInfo) {
   const bySymbol = {};
   for (const item of exchangeInfo.symbols || []) {
-    if (!SYMBOLS.includes(item.symbol) || item.status !== "TRADING") continue;
+    if (!SYMBOLS.includes(item.symbol) || item.status !== "TRADING" ||
+        item.contractType !== "PERPETUAL" || item.quoteAsset !== "USDT" ||
+        item.marginAsset !== "USDT") continue;
     const filters = Object.fromEntries((item.filters || []).map((filter) => [filter.filterType, filter]));
     const lot = filters.MARKET_LOT_SIZE?.stepSize && Number(filters.MARKET_LOT_SIZE.stepSize) > 0
       ? filters.MARKET_LOT_SIZE : filters.LOT_SIZE;
     const notional = filters.NOTIONAL?.minNotional ?? filters.MIN_NOTIONAL?.notional;
-    bySymbol[item.symbol] = {
+    const normalized = {
+      tickSize: Number(filters.PRICE_FILTER?.tickSize),
       stepSize: Number(lot?.stepSize),
       minQty: Number(lot?.minQty),
       maxQty: Number(lot?.maxQty),
       minNotional: Number(notional)
     };
+    if (![normalized.tickSize, normalized.stepSize, normalized.minQty,
+      normalized.maxQty, normalized.minNotional].every((value) => Number.isFinite(value) && value > 0) ||
+      normalized.maxQty < normalized.minQty) continue;
+    bySymbol[item.symbol] = normalized;
   }
   return bySymbol;
 }
@@ -46,12 +53,16 @@ async function fetchFuturesMarkets() {
   const [exchangeInfo, ...rows] = await Promise.all([
     getJson("/fapi/v1/exchangeInfo"),
     ...SYMBOLS.map(async (symbol) => {
-      const [premium, depth, fundingRows, ...frameRows] = await Promise.all([
+      const [premium, depthResult, fundingRows, ...frameRows] = await Promise.all([
         getJson("/fapi/v1/premiumIndex?symbol=" + symbol),
-        getJson("/fapi/v1/depth?symbol=" + symbol + "&limit=5"),
+        getJson("/fapi/v1/depth?symbol=" + symbol + "&limit=5").then((data) => ({
+          data, observedAt: Date.now()
+        })),
         getJson("/fapi/v1/fundingRate?symbol=" + symbol + "&limit=1000"),
         ...TIMEFRAMES.map((interval) => getJson("/fapi/v1/klines?symbol=" + symbol + "&interval=" + interval + "&limit=160"))
       ]);
+      const depth = depthResult.data;
+      const bookObservedAt = depthResult.observedAt;
       const now = Date.now();
       const bids = (depth.bids || []).map(([p]) => Number(p));
       const asks = (depth.asks || []).map(([p]) => Number(p));
@@ -66,10 +77,14 @@ async function fetchFuturesMarkets() {
         if (candles.length < 55) throw new Error(symbol + " " + interval + " için yeterli kapanmış Futures mumu yok.");
         return [interval, { indicators: calculateIndicators(candles), candles }];
       }));
-      const latestFunding = fundingRows?.[fundingRows.length - 1];
+      const fundingHistory = normalizeFundingSettlementRows(fundingRows);
+      const latestFunding = fundingHistory[fundingHistory.length - 1];
       const lastClosedCandle = frames["5m"].candles[frames["5m"].candles.length - 1];
       const markPrice = Number(premium.markPrice);
-      if (!(bestBid > 0 && bestAsk > bestBid && markPrice > 0) || !latestFunding) {
+      const markPriceObservedAt = Number(premium.time);
+      if (!(bestBid > 0 && bestAsk > bestBid && markPrice > 0) ||
+          !Number.isSafeInteger(markPriceObservedAt) || markPriceObservedAt <= 0 ||
+          !latestFunding) {
         throw new Error(symbol + " Futures verisi eksik veya geçersiz.");
       }
       const signalMarket = {
@@ -82,11 +97,11 @@ async function fetchFuturesMarkets() {
       };
       return {
         symbol, markPrice,
-        markPriceObservedAt: Number(premium.time),
+        markPriceObservedAt,
         fundingRate: Number(latestFunding.fundingRate),
         fundingTime: Number(latestFunding.fundingTime),
-        fundingHistory: normalizeFundingSettlementRows(fundingRows),
-        book: { bestBid, bestAsk, observedAt: now },
+        fundingHistory,
+        book: { bestBid, bestAsk, observedAt: bookObservedAt },
         lastClosedCandle,
         timeframes: signalMarket.timeframes,
         signal,
@@ -95,7 +110,11 @@ async function fetchFuturesMarkets() {
     })
   ]);
   const filters = parseFilters(exchangeInfo);
-  return rows.map((market) => ({ ...market, exchangeFilters: filters[market.symbol] }));
+  return rows.map((market) => {
+    const exchangeFilters = filters[market.symbol];
+    if (!exchangeFilters) throw new Error(market.symbol + " aktif USDT perpetual sözleşme filtreleri doğrulanamadı.");
+    return { ...market, exchangeFilters };
+  });
 }
 
 function loadInitialState() {
