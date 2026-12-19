@@ -41,6 +41,21 @@ function validMarket(market, now, maxAgeMs) {
     now - book.observedAt <= maxAgeMs;
 }
 
+function validClosedCandle(candle, now, lastProcessedCloseTime = 0) {
+  if (!candle) return false;
+  const open = Number(candle.open);
+  const high = Number(candle.high);
+  const low = Number(candle.low);
+  const close = Number(candle.close);
+  const closeTime = Number(candle.closeTime);
+  return [open, high, low, close, closeTime].every(Number.isFinite) &&
+    open > 0 && high > 0 && low > 0 && close > 0 &&
+    high >= Math.max(open, close, low) &&
+    low <= Math.min(open, close, high) &&
+    closeTime > Number(lastProcessedCloseTime || 0) &&
+    closeTime <= now;
+}
+
 function normalizeQuantity(raw, price, filters) {
   if (!filters || !finitePositive(filters.stepSize) || !finitePositive(filters.minQty) ||
       !finitePositive(filters.maxQty) || !Number.isFinite(filters.minNotional) ||
@@ -320,9 +335,7 @@ export function processFuturesPaperSnapshot(previous, markets, signals, now = Da
       continue;
     }
     const candle = market.lastClosedCandle;
-    if (candle && Number(candle.closeTime) > Number(position.lastProcessedCandleCloseTime || 0)
-      && Number(candle.closeTime) <= now
-      && [candle.open, candle.high, candle.low, candle.close].every(Number.isFinite)) {
+    if (validClosedCandle(candle, now, position.lastProcessedCandleCloseTime)) {
       position.lastProcessedCandleCloseTime = Number(candle.closeTime);
       const long = position.side === "LONG";
       const stopHit = long ? candle.low <= position.stop : candle.high >= position.stop;
