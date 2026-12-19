@@ -67,10 +67,16 @@ export function calculateMaintenanceMargin(notional, bracket) {
  * can be resolved; callers may then label a separately configured fallback.
  */
 export function estimateTieredLiquidationPrice(position, brackets, liquidationFeeRate = 0.01) {
-  const qty = Number(position?.remainingQty);
-  const entry = Number(position?.entryPrice);
-  const wallet = Number(position?.isolatedWallet);
-  const feeRate = Number(liquidationFeeRate);
+  const parsePositionNumber = (value) => {
+    if (typeof value === "number") return Number.isFinite(value) ? value : NaN;
+    if (typeof value !== "string" || value.trim() === "") return NaN;
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : NaN;
+  };
+  const qty = parsePositionNumber(position?.remainingQty);
+  const entry = parsePositionNumber(position?.entryPrice);
+  const wallet = parsePositionNumber(position?.isolatedWallet);
+  const feeRate = parsePositionNumber(liquidationFeeRate);
   const tiers = normalizeMaintenanceMarginBrackets(brackets);
   if (!(qty > 0) || !(entry > 0) || !finite(wallet) || wallet < 0 ||
       !finite(feeRate) || feeRate < 0 || feeRate >= 1 || !tiers.length ||
