@@ -128,6 +128,31 @@ test("historical signal prefixes are unchanged when later candles are appended",
   assert.deepEqual(laterFiltered, prefixResult.signalsBySymbol.BTCUSDT);
 });
 
+
+test("historical contract filters reject null, blank and boolean numeric coercions", async () => {
+  const mutations = [
+    (info) => { info.symbols[0].filters[0].tickSize = true; },
+    (info) => { info.symbols[0].filters[1].stepSize = null; },
+    (info) => { info.symbols[0].filters[1].minQty = " "; },
+    (info) => { info.symbols[0].filters[1].maxQty = false; },
+    (info) => { info.symbols[0].filters[2].notional = ""; }
+  ];
+  for (const mutate of mutations) {
+    const fetchImpl = async (url) => {
+      if (new URL(url).pathname.endsWith("/exchangeInfo")) {
+        const info = exchangeInfo();
+        mutate(info);
+        return response(info);
+      }
+      return response([]);
+    };
+    await assert.rejects(() => fetchFuturesHistoricalData({
+      symbols: ["BTCUSDT"], startTime: T, endTime: T + INTERVAL * 2 - 1,
+      fetchImpl, includeMarkPrice: false
+    }), /incomplete exchange order filters/);
+  }
+});
+
 test("rejects symbols that are not active USDⓈ-M USDT perpetual contracts", async () => {
   const fetchImpl = async (url) => {
     const path = new URL(url).pathname;
