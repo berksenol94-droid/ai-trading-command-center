@@ -56,9 +56,9 @@ test("paginates klines and funding without duplicate timestamps", async () => {
     if (parsed.pathname.endsWith("/fundingRate")) {
       const start = Number(parsed.searchParams.get("startTime"));
       return response(start <= T ? [
-        { fundingTime: T + 10, fundingRate: "0.001" },
-        { fundingTime: T + 20, fundingRate: "0.002" }
-      ] : [{ fundingTime: T + 20, fundingRate: "0.002" }]);
+        { fundingTime: T + 10, fundingRate: "0.001", markPrice: "100" },
+        { fundingTime: T + 20, fundingRate: "0.002", markPrice: "101" }
+      ] : [{ fundingTime: T + 20, fundingRate: "0.002", markPrice: "101" }]);
     }
     const start = Number(parsed.searchParams.get("startTime"));
     if (start <= T) return response([row(T), row(T + INTERVAL)]);
