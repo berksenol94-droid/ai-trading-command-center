@@ -304,8 +304,10 @@ export function processFuturesPaperSnapshot(previous, markets, signals, now = Da
       .sort((a, b) => Number(a.fundingTime) - Number(b.fundingTime));
     for (const settlement of settlements) {
       const fundingTime = Number(settlement.fundingTime);
-      const fundingMark = finitePositive(settlement.markPrice)
-        ? Number(settlement.markPrice) : position.markPrice;
+      // Historical funding is charged against the settlement's associated mark
+      // price. Never substitute the current mark: that would rewrite past cashflows.
+      if (!finitePositive(settlement.markPrice)) break;
+      const fundingMark = Number(settlement.markPrice);
       const settlementTiers = normalizeMaintenanceMarginBrackets(market.maintenanceMarginBrackets || position.maintenanceMarginBrackets);
       const settlementBracket = selectMaintenanceMarginBracket(settlementTiers, fundingMark * position.remainingQty);
       if (settlementTiers.length && !settlementBracket) break;
