@@ -72,7 +72,11 @@ export function estimateTieredLiquidationPrice(position, brackets, liquidationFe
     if (!(candidate > 0) || !finite(candidate)) return null;
     const nextTier = selectMaintenanceMarginBracket(tiers, qty * candidate);
     if (!nextTier) return null;
-    if (nextTier === tier) return Number(candidate.toFixed(8));
+    if (nextTier && nextTier.notionalFloor === tier.notionalFloor &&
+        nextTier.notionalCap === tier.notionalCap &&
+        nextTier.maintMarginRatio === tier.maintMarginRatio && nextTier.cum === tier.cum) {
+      return Number(candidate.toFixed(8));
+    }
     tier = nextTier;
   }
   return null;
