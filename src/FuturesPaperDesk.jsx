@@ -7,7 +7,7 @@ import "./FuturesPaperDesk.css";
 import { calculateIndicators } from "../server/indicators.js";
 import { evaluateMarket } from "./strategy/scanner.js";
 import { createLatestWriteQueue } from "./strategy/latestWriteQueue.js";
-import { isValidFuturesCandle, FUTURES_INTERVAL_MS } from "./strategy/futuresHistoricalData.js";
+import { isValidFuturesCandle, normalizeFundingSettlementRows, FUTURES_INTERVAL_MS } from "./strategy/futuresHistoricalData.js";
 
 const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"];
 const TIMEFRAMES = ["5m", "15m", "1h", "4h"];
@@ -85,12 +85,7 @@ async function fetchFuturesMarkets() {
         markPriceObservedAt: Number(premium.time),
         fundingRate: Number(latestFunding.fundingRate),
         fundingTime: Number(latestFunding.fundingTime),
-        fundingHistory: fundingRows.map((row) => ({
-          fundingTime: Number(row.fundingTime),
-          fundingRate: Number(row.fundingRate),
-          markPrice: Number(row.markPrice)
-        })).filter((row) => Number.isFinite(row.fundingTime) &&
-          Number.isFinite(row.fundingRate) && Number.isFinite(row.markPrice) && row.markPrice > 0),
+        fundingHistory: normalizeFundingSettlementRows(fundingRows),
         book: { bestBid, bestAsk, observedAt: now },
         lastClosedCandle,
         timeframes: signalMarket.timeframes,
