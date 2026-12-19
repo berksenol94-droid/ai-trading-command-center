@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fetchFuturesHistoricalData, buildFuturesHistoricalSignals } from "./futuresHistoricalData.js";
+import { fetchFuturesHistoricalData, buildFuturesHistoricalSignals, isValidFuturesCandle } from "./futuresHistoricalData.js";
 
 const INTERVAL = 300000;
 const T = Date.UTC(2026, 0, 1);
@@ -159,4 +159,30 @@ test("rejects misaligned historical candle timestamps and invalid coverage thres
     symbols: ["BTCUSDT"], startTime: T, endTime: T + INTERVAL - 1,
     fetchImpl, minCoveragePct: 80
   }), /coverage must be between 95 and 100/);
+});
+
+
+test("strict candle validator rejects impossible OHLC envelopes, bad cadence and open candles", () => {
+  const valid = { openTime: T, closeTime: T + INTERVAL - 1, open: 100, high: 102,
+    low: 99, close: 101, volume: 10 };
+  assert.equal(isValidFuturesCandle(valid, INTERVAL, T + INTERVAL), true);
+  assert.equal(isValidFuturesCandle({ ...valid, high: 99.5 }, INTERVAL, T + INTERVAL), false);
+  assert.equal(isValidFuturesCandle({ ...valid, low: 101.5 }, INTERVAL, T + INTERVAL), false);
+  assert.equal(isValidFuturesCandle({ ...valid, volume: -1 }, INTERVAL, T + INTERVAL), false);
+  assert.equal(isValidFuturesCandle({ ...valid, openTime: T + 1 }, INTERVAL, T + INTERVAL), false);
+  assert.equal(isValidFuturesCandle(valid, INTERVAL, T + INTERVAL - 1), false);
+});
+
+test("historical scanner drops malformed and duplicate 5m candles before indicator calculation", () => {
+  const candles = Array.from({ length: 120 }, (_, i) => {
+    const openTime = T + i * INTERVAL;
+    const price = 100 + i * 0.1;
+    return { openTime, closeTime: openTime + INTERVAL - 1, open: price, high: price + 0.2,
+      low: price - 0.2, close: price + 0.1, volume: 10 };
+  });
+  candles.push({ ...candles[10], high: candles[10].open - 1 });
+  candles.push({ ...candles[11], volume: -10 });
+  const result = buildFuturesHistoricalSignals({ candlesBySymbol: { BTCUSDT: candles } });
+  assert.equal(result.diagnosticsBySymbol.BTCUSDT.candles, 120);
+  assert.equal(result.diagnosticsBySymbol.BTCUSDT.evaluated, 120);
 });
