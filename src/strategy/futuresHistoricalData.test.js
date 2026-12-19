@@ -186,3 +186,26 @@ test("historical scanner drops malformed and duplicate 5m candles before indicat
   assert.equal(result.diagnosticsBySymbol.BTCUSDT.candles, 120);
   assert.equal(result.diagnosticsBySymbol.BTCUSDT.evaluated, 120);
 });
+
+
+test("funding history rejects null, empty, non-integer timestamps and missing settlement mark prices", async () => {
+  const fetchImpl = async (url) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith("/exchangeInfo")) return response(exchangeInfo());
+    if (path.endsWith("/fundingRate")) return response([
+      { fundingTime: T + INTERVAL, fundingRate: null, markPrice: "100" },
+      { fundingTime: T + INTERVAL * 2, fundingRate: "", markPrice: "100" },
+      { fundingTime: T + INTERVAL * 3 + 0.5, fundingRate: "0.001", markPrice: "100" },
+      { fundingTime: T + INTERVAL * 4, fundingRate: "0.001", markPrice: null },
+      { fundingTime: T + INTERVAL * 5, fundingRate: "0.001", markPrice: "100" }
+    ]);
+    return response([row(T), row(T + INTERVAL)]);
+  };
+  const result = await fetchFuturesHistoricalData({
+    symbols: ["BTCUSDT"], startTime: T, endTime: T + INTERVAL * 6 - 1,
+    fetchImpl, includeMarkPrice: false, minCoveragePct: 99
+  });
+  assert.deepEqual(result.fundingBySymbol.BTCUSDT, [{
+    fundingTime: T + INTERVAL * 5, fundingRate: 0.001, markPrice: 100
+  }]);
+});
