@@ -17,6 +17,7 @@ function market(symbol = "BTCUSDT", price = 100) {
   return {
     symbol,
     markPrice: price,
+    settlementMarkPrice: price,
     markPriceObservedAt: NOW,
     book: { bestBid: price - 0.1, bestAsk: price + 0.1, observedAt: NOW },
     exchangeFilters: filters,
@@ -144,6 +145,41 @@ test("liquidation executes from the observed mark price and caps isolated loss a
   assert.ok(closed.trades[0].exitPrice < 60);
   assert.ok(closed.trades[0].netPnl >= -maxAllocatedLoss - 1e-6);
   assert.ok(closed.freeBalance >= 100 - maxAllocatedLoss - 1e-6);
+});
+
+test("does not substitute the current mark price for a missing funding settlement mark", () => {
+  const opened = openFuturesPaperPosition(
+    createFuturesPaperState({ startingBalance: 100 }),
+    market("BTCUSDT", 100),
+    signal("LONG"),
+    NOW
+  );
+  const settlementTime = NOW + 10_000;
+  const snapshot = {
+    ...market("BTCUSDT", 105),
+    book: { bestBid: 104.9, bestAsk: 105.1, observedAt: settlementTime },
+    markPriceObservedAt: settlementTime,
+    fundingRate: 0.001,
+    fundingTime: settlementTime
+  };
+  delete snapshot.settlementMarkPrice;
+  const next = processFuturesPaperSnapshot(opened, [snapshot], [], settlementTime);
+  assert.equal(next.events.filter((event) => event.type === "FUNDING").length, 0);
+  assert.equal(next.positions[0].lastFundingTime, 0);
+  assert.equal(next.positions[0].markPrice, 105);
+});
+
+test("rejects boolean and blank market prices before opening a paper position", () => {
+  for (const badPrice of [true, false, null, "", "   "]) {
+    const snapshot = {
+      ...market("BTCUSDT", 100),
+      markPrice: badPrice
+    };
+    assert.equal(
+      openFuturesPaperPosition(createFuturesPaperState(), snapshot, signal("LONG"), NOW).positions.length,
+      0
+    );
+  }
 });
 
 test("funding debits LONG free wallet first and credits SHORT free wallet", () => {
