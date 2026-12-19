@@ -80,8 +80,9 @@ function normalizeQuantity(raw, price, filters) {
 }
 
 export function estimateFuturesLiquidationPrice(position, maintenanceMarginRate = FUTURES_PAPER_DEFAULTS.maintenanceMarginRate, maintenanceMarginBrackets = null) {
-  const tieredEstimate = estimateTieredLiquidationPrice(position, maintenanceMarginBrackets, FUTURES_PAPER_DEFAULTS.liquidationFeeRate);
-  if (tieredEstimate !== null) return tieredEstimate;
+  if (Array.isArray(maintenanceMarginBrackets) && maintenanceMarginBrackets.length) {
+    return estimateTieredLiquidationPrice(position, maintenanceMarginBrackets, FUTURES_PAPER_DEFAULTS.liquidationFeeRate);
+  }
   const qty = Number(position?.remainingQty);
   const entry = Number(position?.entryPrice);
   const wallet = Number(position?.isolatedWallet);
@@ -185,6 +186,8 @@ export function openFuturesPaperPosition(stateInput, market, signal, now = Date.
       !["LONG", "SHORT"].includes(side) || !plan ||
       typeof market?.symbol !== "string" || signal?.symbol !== market.symbol ||
       !validMarket(market, now, state.settings.maxDataAgeMs)) return state;
+  if (market.maintenanceMarginBrackets != null &&
+      !normalizeMaintenanceMarginBrackets(market.maintenanceMarginBrackets).length) return state;
   if (state.positions.some((p) => p.symbol === market.symbol) ||
       state.positions.length >= state.settings.maxOpenPositions) return state;
   const entryReference = side === "LONG" ? market.book.bestAsk : market.book.bestBid;
@@ -284,6 +287,8 @@ export function processFuturesPaperSnapshot(previous, markets, signals, now = Da
   for (const position of [...state.positions]) {
     const market = marketBySymbol[position.symbol];
     if (!market || !validMarket(market, now, state.settings.maxDataAgeMs)) continue;
+    if (market.maintenanceMarginBrackets != null &&
+        !normalizeMaintenanceMarginBrackets(market.maintenanceMarginBrackets).length) continue;
     position.markPrice = Number(market.markPrice);
     const fundingRows = Array.isArray(market.fundingHistory)
       ? market.fundingHistory
