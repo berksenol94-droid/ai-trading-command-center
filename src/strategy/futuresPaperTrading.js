@@ -384,10 +384,13 @@ export function processFuturesPaperSnapshot(previous, markets, signals, now = Da
         const exit = position.side === "LONG" ? position.target1 * (1 - state.settings.slippageRate) : position.target1 * (1 + state.settings.slippageRate);
         const pnl = (exit - position.entryPrice) * (long ? 1 : -1) * qty;
         const fee = exit * qty * state.settings.feeRate;
-        const releasedMargin = position.initialMargin * (qty / position.initialQty);
+        // Release the proportional share of current isolated collateral, not
+        // original margin: funding debits may already have reduced this wallet.
+        const releasedMargin = position.isolatedWallet * (qty / position.remainingQty);
+        const releasedInitialMargin = position.initialMargin * (qty / position.remainingQty);
         state.freeBalance += Math.max(0, releasedMargin + pnl - fee);
         position.isolatedWallet -= releasedMargin;
-        position.initialMargin -= releasedMargin;
+        position.initialMargin -= releasedInitialMargin;
         position.realizedPartialPnl = Number(position.realizedPartialPnl || 0) + pnl - fee;
         position.remainingQty -= qty;
         position.target1Done = true;
