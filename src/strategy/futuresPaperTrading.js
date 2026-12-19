@@ -88,10 +88,17 @@ export function estimateFuturesLiquidationPrice(position, maintenanceMarginRate 
   if (Array.isArray(maintenanceMarginBrackets) && maintenanceMarginBrackets.length) {
     return estimateTieredLiquidationPrice(position, maintenanceMarginBrackets, FUTURES_PAPER_DEFAULTS.liquidationFeeRate);
   }
-  const qty = Number(position?.remainingQty);
-  const entry = Number(position?.entryPrice);
-  const wallet = Number(position?.isolatedWallet);
-  if (!(qty > 0) || !(entry > 0) || !Number.isFinite(wallet) || !(maintenanceMarginRate >= 0 && maintenanceMarginRate < 1)) return null;
+  const qtyValue = position?.remainingQty;
+  const entryValue = position?.entryPrice;
+  const walletValue = position?.isolatedWallet;
+  if (!["LONG", "SHORT"].includes(position?.side) ||
+      !finitePositive(qtyValue) || !finitePositive(entryValue) ||
+      !finiteNumericValue(walletValue) ||
+      !finiteNumericValue(maintenanceMarginRate)) return null;
+  const qty = Number(qtyValue);
+  const entry = Number(entryValue);
+  const wallet = Number(walletValue);
+  if (!(maintenanceMarginRate >= 0 && maintenanceMarginRate < 1)) return null;
   const mmr = maintenanceMarginRate + FUTURES_PAPER_DEFAULTS.liquidationFeeRate;
   const raw = position.side === "LONG"
     ? (entry * qty - wallet) / (qty * (1 - mmr))
