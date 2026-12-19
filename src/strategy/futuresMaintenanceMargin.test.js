@@ -90,6 +90,17 @@ test("tiered liquidation rejects boolean, null and blank position inputs", () =>
   assert.equal(estimateTieredLiquidationPrice(base, tiers, null), null);
 });
 
+test("keeps open-ended final tier selectable after repeated normalization", () => {
+  const openEnded = normalizeMaintenanceMarginBrackets([
+    { notionalFloor: "0", notionalCap: "10000", maintMarginRatio: "0.005", cum: "0" },
+    { notionalFloor: "10000", notionalCap: null, maintMarginRatio: "0.01", cum: "50" }
+  ]);
+  assert.equal(openEnded.length, 2);
+  assert.equal(openEnded[1].notionalCap, Infinity);
+  assert.equal(selectMaintenanceMarginBracket(openEnded, 20_000)?.maintMarginRatio, 0.01);
+  assert.equal(normalizeMaintenanceMarginBrackets(openEnded).length, 2);
+});
+
 test("rejects maintenance tiers when the required cumulative deduction is missing", () => {
   const missingCum = [
     { notionalFloor: 0, notionalCap: 10_000, maintMarginRatio: 0.005 },
