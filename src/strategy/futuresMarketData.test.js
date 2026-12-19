@@ -63,8 +63,10 @@ test("rejects incomplete, coercible and inconsistent exchange filters", () => {
       f.filterType === "PRICE_FILTER" ? { ...f, maxPrice: "0" } : f) },
     { ...valid, symbol: "DOGEUSDT", filters: valid.filters.map((f) =>
       f.filterType === "PRICE_FILTER" ? { ...f, maxPrice: "0.01" } : f) },
-    { ...valid, symbol: "LINKUSDT", filters: valid.filters.map((f) =>
-      f.filterType === "NOTIONAL" ? { ...f, maxNotional: "4" } : f) }
+    { ...valid, symbol: "LINKUSDT", filters: [
+      valid.filters[0], valid.filters[1],
+      { filterType: "NOTIONAL", minNotional: "5", maxNotional: "4" }
+    ] }
   ];
   const result = normalizeUsdtPerpetualFilters({ symbols: invalidRows },
     ["ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "ADAUSDT", "DOGEUSDT", "LINKUSDT"]);
