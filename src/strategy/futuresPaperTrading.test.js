@@ -673,3 +673,35 @@ test("fails closed when a supplied maintenance bracket schedule is malformed", (
   assert.equal(invalidSnapshot.positions.length, 1);
   assert.equal(invalidSnapshot.positions[0].markPrice, opened.positions[0].markPrice);
 });
+
+
+test("does not apply historical funding without its associated settlement mark price", () => {
+  const opened = openFuturesPaperPosition(
+    createFuturesPaperState({ startingBalance: 100 }),
+    market(),
+    signal("LONG"),
+    NOW
+  );
+  const fundingTime = NOW + 10_000;
+  const missingMark = processFuturesPaperSnapshot(opened, [{
+    ...market("BTCUSDT", 110),
+    markPriceObservedAt: fundingTime,
+    book: { bestBid: 109.9, bestAsk: 110.1, observedAt: fundingTime },
+    fundingHistory: [{ fundingTime, fundingRate: 0.001, markPrice: null }]
+  }], [], fundingTime);
+
+  assert.equal(missingMark.positions[0].lastFundingTime, 0);
+  assert.equal(missingMark.events.filter((event) => event.type === "FUNDING").length, 0);
+  assert.equal(missingMark.freeBalance, opened.freeBalance);
+
+  const validRetry = processFuturesPaperSnapshot(missingMark, [{
+    ...market("BTCUSDT", 110),
+    markPriceObservedAt: fundingTime + 1,
+    book: { bestBid: 109.9, bestAsk: 110.1, observedAt: fundingTime + 1 },
+    fundingHistory: [{ fundingTime, fundingRate: 0.001, markPrice: 100 }]
+  }], [], fundingTime + 1);
+
+  assert.equal(validRetry.positions[0].lastFundingTime, fundingTime);
+  assert.equal(validRetry.events.filter((event) => event.type === "FUNDING").length, 1);
+  assert.equal(validRetry.positions[0].fundingPaid, 100 * validRetry.positions[0].remainingQty * 0.001);
+});
