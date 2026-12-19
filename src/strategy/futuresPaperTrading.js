@@ -199,6 +199,10 @@ function closePosition(state, position, rawExit, reason, now) {
 
 export function openFuturesPaperPosition(stateInput, market, signal, now = Date.now()) {
   const state = structuredClone(stateInput);
+  // Persisted/browser-restored state is untrusted input: enforce the hard cap
+  // at the order-entry boundary, not only during snapshot processing.
+  state.settings.maxLeverage = 5;
+  state.settings.leverage = Math.min(5, Math.max(1, Number(state.settings.leverage) || 5));
   const side = signal?.decision;
   const plan = signal?.tradePlan;
   if (state.mode !== "PAPER_ONLY" || state.marginMode !== "ISOLATED" ||
