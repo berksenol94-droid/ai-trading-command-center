@@ -18,6 +18,26 @@ const parseFiniteNumber = (value) => {
   return Number.isFinite(parsed) ? parsed : null;
 };
 
+/**
+ * Normalize public USDⓈ-M funding settlement rows without JavaScript's
+ * null/boolean-to-number coercions. A settlement is usable only when its
+ * timestamp, rate and associated historical mark price are all explicit.
+ */
+export function normalizeFundingSettlementRows(rows, { startTime = -Infinity, endTime = Infinity } = {}) {
+  if (!Array.isArray(rows)) return [];
+  const byTime = new Map();
+  for (const row of rows) {
+    const fundingTime = parseFiniteNumber(row?.fundingTime);
+    const fundingRate = parseFiniteNumber(row?.fundingRate);
+    const markPrice = parseFiniteNumber(row?.markPrice);
+    if (!Number.isSafeInteger(fundingTime) || fundingTime <= 0 ||
+        fundingTime < startTime || fundingTime > endTime ||
+        fundingRate === null || markPrice === null || markPrice <= 0) continue;
+    byTime.set(fundingTime, { fundingTime, fundingRate, markPrice });
+  }
+  return [...byTime.values()].sort((a, b) => a.fundingTime - b.fundingTime);
+}
+
 export function isValidFuturesCandle(candle, intervalMs, now = Infinity) {
   if (!candle || ![candle.openTime, candle.closeTime, candle.open, candle.high,
     candle.low, candle.close, candle.volume].every(finite)) return false;
