@@ -290,6 +290,9 @@ export function processFuturesPaperSnapshot(previous, markets, signals, now = Da
     if (!market || !validMarket(market, now, state.settings.maxDataAgeMs)) continue;
     if (market.maintenanceMarginBrackets != null &&
         !normalizeMaintenanceMarginBrackets(market.maintenanceMarginBrackets).length) continue;
+    const currentTiers = normalizeMaintenanceMarginBrackets(market.maintenanceMarginBrackets || position.maintenanceMarginBrackets);
+    if (currentTiers.length &&
+        !selectMaintenanceMarginBracket(currentTiers, Number(market.markPrice) * position.remainingQty)) continue;
     position.markPrice = Number(market.markPrice);
     const fundingRows = Array.isArray(market.fundingHistory)
       ? market.fundingHistory
