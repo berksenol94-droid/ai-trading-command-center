@@ -27,7 +27,7 @@ export const FUTURES_PAPER_DEFAULTS = Object.freeze({
 });
 
 const round = (value, digits = 8) => Number(Number(value).toFixed(digits));
-const finitePositive = (value) => Number.isFinite(Number(value)) && Number(value) > 0;
+const finitePositive = (value) => finiteNumericValue(value) && Number(value) > 0;
 const finiteNumericValue = (value) => {
   if (typeof value === "number") return Number.isFinite(value);
   if (typeof value !== "string" || value.trim() === "") return false;
@@ -303,7 +303,13 @@ export function processFuturesPaperSnapshot(previous, markets, signals, now = Da
     position.markPrice = Number(market.markPrice);
     const fundingRows = Array.isArray(market.fundingHistory)
       ? market.fundingHistory
-      : [{ fundingTime: market.fundingTime, fundingRate: market.fundingRate, markPrice: position.markPrice }];
+      : [{
+          fundingTime: market.fundingTime,
+          fundingRate: market.fundingRate,
+          // A current mark snapshot is not proof of the historical settlement
+          // mark. Require an explicitly supplied settlement-specific value.
+          markPrice: market.settlementMarkPrice
+        }];
     const settlements = fundingRows
       .filter((row) => finiteNumericValue(row?.fundingTime) &&
         Number.isSafeInteger(Number(row.fundingTime)) && Number(row.fundingTime) > 0 &&
