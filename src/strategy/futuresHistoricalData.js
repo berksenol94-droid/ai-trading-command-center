@@ -11,6 +11,12 @@ const INTERVAL_MS = Object.freeze({
 });
 const DEFAULT_SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"];
 const finite = (value) => typeof value === "number" && Number.isFinite(value);
+const parseFiniteNumber = (value) => {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value !== "string" || value.trim() === "") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+};
 
 export function isValidFuturesCandle(candle, intervalMs, now = Infinity) {
   if (!candle || ![candle.openTime, candle.closeTime, candle.open, candle.high,
@@ -147,15 +153,13 @@ async function fetchFunding({ fetchImpl, baseUrl, symbol, startTime, endTime, li
     if (!rows.length) break;
     let maxTime = cursor - 1;
     for (const row of rows) {
-      const fundingTime = Number(row.fundingTime);
-      const fundingRate = Number(row.fundingRate);
-      const markPrice = Number(row.markPrice);
-      if (!finite(fundingTime) || !finite(fundingRate) ||
+      const fundingTime = parseFiniteNumber(row?.fundingTime);
+      const fundingRate = parseFiniteNumber(row?.fundingRate);
+      const markPrice = parseFiniteNumber(row?.markPrice);
+      if (!finite(fundingTime) || !Number.isInteger(fundingTime) ||
+          !finite(fundingRate) || !finite(markPrice) || markPrice <= 0 ||
           fundingTime < startTime || fundingTime > endTime) continue;
-      byTime.set(fundingTime, {
-        fundingTime, fundingRate,
-        ...(finite(markPrice) && markPrice > 0 ? { markPrice } : {})
-      });
+      byTime.set(fundingTime, { fundingTime, fundingRate, markPrice });
       maxTime = Math.max(maxTime, fundingTime);
     }
     if (maxTime < cursor || rows.length < limit) break;
