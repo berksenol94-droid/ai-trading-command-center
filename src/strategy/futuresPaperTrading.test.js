@@ -772,3 +772,37 @@ test("rejects boolean OHLC values and fractional close timestamps before process
     assert.equal(next.events.filter((event) => event.type === "PARTIAL_EXIT").length, 0);
   }
 });
+
+
+test("trade net PnL reconciles wallet after TP1, funding and final close", () => {
+  const startingBalance = 100;
+  const opened = openFuturesPaperPosition(
+    createFuturesPaperState({ startingBalance }), market(), signal("LONG"), NOW
+  );
+  assert.equal(opened.positions.length, 1);
+  const fundingTime = NOW + 10_000;
+  const funded = processFuturesPaperSnapshot(opened, [{
+    ...market("BTCUSDT", 100),
+    book: { bestBid: 99.9, bestAsk: 100.1, observedAt: fundingTime },
+    fundingHistory: [{ fundingTime, fundingRate: 0.001, markPrice: 100 }]
+  }], [], fundingTime);
+  const partialTime = NOW + 300_001;
+  const partial = processFuturesPaperSnapshot(funded, [{
+    ...market("BTCUSDT", 105),
+    markPriceObservedAt: partialTime,
+    book: { bestBid: 104.9, bestAsk: 105.1, observedAt: partialTime },
+    lastClosedCandle: {
+      open: 100, high: 105, low: 100, close: 104.5,
+      closeTime: NOW + 300_000
+    }
+  }], [], partialTime);
+  assert.equal(partial.positions.length, 1);
+  assert.equal(partial.positions[0].target1Done, true);
+  const closed = closeFuturesPaperPosition(
+    partial, partial.positions[0].id, 106, "MANUAL", partialTime + 1
+  );
+  assert.equal(closed.positions.length, 0);
+  assert.ok(Math.abs(
+    (closed.freeBalance - startingBalance) - closed.trades[0].netPnl
+  ) < 1e-6, `wallet delta ${closed.freeBalance - startingBalance} != net PnL ${closed.trades[0].netPnl}`);
+});
