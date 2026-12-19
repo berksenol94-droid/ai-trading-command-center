@@ -1,3 +1,10 @@
+import {
+  normalizeMaintenanceMarginBrackets,
+  selectMaintenanceMarginBracket,
+  calculateMaintenanceMargin,
+  estimateTieredLiquidationPrice
+} from "./futuresMaintenanceMargin.js";
+
 /**
  * Isolated-margin Binance USDⓈ-M Futures paper simulator.
  * This module is deliberately disconnected from authenticated exchange endpoints.
@@ -72,7 +79,9 @@ function normalizeQuantity(raw, price, filters) {
   return quantity;
 }
 
-export function estimateFuturesLiquidationPrice(position, maintenanceMarginRate = FUTURES_PAPER_DEFAULTS.maintenanceMarginRate) {
+export function estimateFuturesLiquidationPrice(position, maintenanceMarginRate = FUTURES_PAPER_DEFAULTS.maintenanceMarginRate, maintenanceMarginBrackets = null) {
+  const tieredEstimate = estimateTieredLiquidationPrice(position, maintenanceMarginBrackets, FUTURES_PAPER_DEFAULTS.liquidationFeeRate);
+  if (tieredEstimate !== null) return tieredEstimate;
   const qty = Number(position?.remainingQty);
   const entry = Number(position?.entryPrice);
   const wallet = Number(position?.isolatedWallet);
@@ -205,6 +214,8 @@ export function openFuturesPaperPosition(stateInput, market, signal, now = Date.
   const netRR = reward / riskPerUnit;
   if (!Number.isFinite(netRR) || netRR < state.settings.minNetRewardRisk) return state;
   const tradeId = id();
+  const maintenanceMarginBrackets = normalizeMaintenanceMarginBrackets(market.maintenanceMarginBrackets);
+  const entryBracket = selectMaintenanceMarginBracket(maintenanceMarginBrackets, quantity * Number(market.markPrice));
   const position = {
     id: tradeId, tradeId, symbol: market.symbol, side,
     leverage, marginMode: "ISOLATED",
@@ -215,12 +226,13 @@ export function openFuturesPaperPosition(stateInput, market, signal, now = Date.
     stop, target1, target2, target1Done: false,
     openedAt: new Date(now).toISOString(),
     liquidationPrice: null,
-    liquidationEstimateType: "FIXED_MMR_APPROXIMATION",
-    maintenanceMarginRateUsed: state.settings.maintenanceMarginRate,
+    liquidationEstimateType: maintenanceMarginBrackets.length ? "CONTRACT_BRACKET_ESTIMATE" : "FIXED_MMR_APPROXIMATION",
+    maintenanceMarginBrackets: maintenanceMarginBrackets.length ? maintenanceMarginBrackets : null,
+    maintenanceMarginRateUsed: entryBracket?.maintMarginRatio ?? state.settings.maintenanceMarginRate,
     lastFundingTime: Number(market.fundingTime || 0),
     lastProcessedCandleCloseTime: Number(market.lastClosedCandle?.closeTime || 0)
   };
-  position.liquidationPrice = estimateFuturesLiquidationPrice(position, state.settings.maintenanceMarginRate);
+  position.liquidationPrice = estimateFuturesLiquidationPrice(position, state.settings.maintenanceMarginRate, maintenanceMarginBrackets);
   state.freeBalance -= initialMargin + entryFee;
   state.positions.push(position);
   state.trades.unshift({
@@ -319,7 +331,11 @@ export function processFuturesPaperSnapshot(previous, markets, signals, now = Da
       // any later missed settlement to a position that should already be closed.
       const settlementUnrealized = (fundingMark - position.entryPrice) *
         (position.side === "LONG" ? 1 : -1) * position.remainingQty;
-      const settlementMaintenance = fundingMark * position.remainingQty * state.settings.maintenanceMarginRate;
+      const settlementTiers = normalizeMaintenanceMarginBrackets(market.maintenanceMarginBrackets || position.maintenanceMarginBrackets);
+      const settlementBracket = selectMaintenanceMarginBracket(settlementTiers, fundingMark * position.remainingQty);
+      const settlementMaintenance = settlementBracket
+        ? calculateMaintenanceMargin(fundingMark * position.remainingQty, settlementBracket)
+        : fundingMark * position.remainingQty * state.settings.maintenanceMarginRate;
       const settlementLiquidationFee = fundingMark * position.remainingQty * state.settings.liquidationFeeRate;
       if (position.isolatedWallet + settlementUnrealized <= settlementMaintenance + settlementLiquidationFee) {
         position.markPrice = fundingMark;
@@ -330,7 +346,12 @@ export function processFuturesPaperSnapshot(previous, markets, signals, now = Da
     if (!state.positions.some((item) => item.id === position.id)) continue;
     const unrealized = (position.markPrice - position.entryPrice) *
       (position.side === "LONG" ? 1 : -1) * position.remainingQty;
-    const maintenance = position.markPrice * position.remainingQty * state.settings.maintenanceMarginRate;
+    const activeTiers = normalizeMaintenanceMarginBrackets(market.maintenanceMarginBrackets || position.maintenanceMarginBrackets);
+    const activeBracket = selectMaintenanceMarginBracket(activeTiers, position.markPrice * position.remainingQty);
+    const maintenance = activeBracket
+      ? calculateMaintenanceMargin(position.markPrice * position.remainingQty, activeBracket)
+      : position.markPrice * position.remainingQty * state.settings.maintenanceMarginRate;
+    if (activeBracket) position.maintenanceMarginRateUsed = activeBracket.maintMarginRatio;
     const liquidationFee = position.markPrice * position.remainingQty * state.settings.liquidationFeeRate;
     if (position.isolatedWallet + unrealized <= maintenance + liquidationFee) {
       closePosition(state, position, position.markPrice, "LIQUIDATION", now);
@@ -363,7 +384,7 @@ export function processFuturesPaperSnapshot(previous, markets, signals, now = Da
         record(state, "PARTIAL_EXIT", position.symbol + " TP1; stop moved to entry", { symbol: position.symbol });
       }
     }
-    position.liquidationPrice = estimateFuturesLiquidationPrice(position, state.settings.maintenanceMarginRate);
+    position.liquidationPrice = estimateFuturesLiquidationPrice(position, state.settings.maintenanceMarginRate, activeTiers);
   }
   if (state.enabled && state.positions.length < state.settings.maxOpenPositions) {
     const loss = state.dayStartEquity - getFuturesPaperMetrics(state).equity;
