@@ -741,3 +741,34 @@ test("does not apply historical funding without its associated settlement mark p
   assert.equal(validRetry.events.filter((event) => event.type === "FUNDING").length, 1);
   assert.equal(validRetry.positions[0].fundingPaid, 100 * validRetry.positions[0].remainingQty * 0.001);
 });
+
+test("rejects boolean OHLC values and fractional close timestamps before processing a paper exit", () => {
+  const opened = openFuturesPaperPosition(
+    createFuturesPaperState({ startingBalance: 100 }),
+    market(),
+    signal("LONG"),
+    NOW
+  );
+  const baseCandle = {
+    open: 100,
+    high: 105,
+    low: 99,
+    close: 104,
+    closeTime: NOW + 1
+  };
+  for (const malformedCandle of [
+    { ...baseCandle, open: true },
+    { ...baseCandle, closeTime: NOW + 1.5 }
+  ]) {
+    const next = processFuturesPaperSnapshot(opened, [{
+      ...market("BTCUSDT", 103),
+      markPriceObservedAt: NOW + 2,
+      book: { bestBid: 102.9, bestAsk: 103.1, observedAt: NOW + 2 },
+      lastClosedCandle: malformedCandle
+    }], [], NOW + 2);
+    assert.equal(next.positions.length, 1);
+    assert.equal(next.positions[0].lastProcessedCandleCloseTime, 0);
+    assert.equal(next.positions[0].target1Done, false);
+    assert.equal(next.events.filter((event) => event.type === "PARTIAL_EXIT").length, 0);
+  }
+});
