@@ -188,6 +188,38 @@ test("funding debit spills into isolated collateral only after free wallet is ex
   assert.ok(fundingEvent.isolatedMarginDelta < 0);
 });
 
+test("TP1 releases only the proportional remaining isolated wallet after funding debits", () => {
+  const opened = openFuturesPaperPosition(createFuturesPaperState(), market(), signal("LONG"), NOW);
+  opened.freeBalance = 0;
+  const fundingTime = NOW + 10_000;
+  const partialTime = NOW + 300_001;
+  const funded = processFuturesPaperSnapshot(opened, [{
+    ...market("BTCUSDT", 104.5),
+    book: { bestBid: 104.4, bestAsk: 104.6, observedAt: partialTime },
+    fundingHistory: [{ fundingTime, fundingRate: 0.0001, markPrice: 100 }],
+    lastClosedCandle: {
+      open: 100, high: 105, low: 100, close: 104.5,
+      closeTime: NOW + 300_000
+    }
+  }], [], partialTime);
+  assert.equal(funded.positions.length, 1);
+  const position = funded.positions[0];
+  assert.equal(position.target1Done, true);
+  const fundingEvent = funded.events.find((event) => event.type === "FUNDING");
+  assert.ok(fundingEvent.isolatedMarginDelta < 0);
+  const expectedReleasedCollateral = opened.positions[0].isolatedWallet +
+    fundingEvent.isolatedMarginDelta;
+  const expectedHalfCollateral = expectedReleasedCollateral / 2;
+  const partialExit = funded.events.find((event) => event.type === "PARTIAL_EXIT");
+  assert.ok(partialExit);
+  assert.ok(Math.abs(
+    funded.freeBalance - (expectedHalfCollateral +
+      (funded.trades[0].partialExit.pnl))
+  ) < 1e-8);
+  assert.ok(Math.abs(position.isolatedWallet - expectedHalfCollateral) < 1e-8);
+  assert.ok(position.isolatedWallet < position.initialMargin);
+});
+
 test("closed trade net PnL reconciles wallet-funded funding exactly once", () => {
   const opened = openFuturesPaperPosition(createFuturesPaperState({ startingBalance: 100 }), market(), signal("LONG"), NOW);
   const fundingTime = NOW + 10_000;
