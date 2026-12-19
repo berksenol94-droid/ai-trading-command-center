@@ -7,6 +7,7 @@ import "./FuturesPaperDesk.css";
 import { calculateIndicators } from "../server/indicators.js";
 import { evaluateMarket } from "./strategy/scanner.js";
 import { createLatestWriteQueue } from "./strategy/latestWriteQueue.js";
+import { isValidFuturesCandle, FUTURES_INTERVAL_MS } from "./strategy/futuresHistoricalData.js";
 
 const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"];
 const TIMEFRAMES = ["5m", "15m", "1h", "4h"];
@@ -61,9 +62,7 @@ async function fetchFuturesMarkets() {
           openTime: Number(row[0]), open: Number(row[1]), high: Number(row[2]),
           low: Number(row[3]), close: Number(row[4]), volume: Number(row[5]),
           closeTime: Number(row[6])
-        })).filter((candle) => Object.values(candle).every(Number.isFinite)
-          && candle.open > 0 && candle.high >= candle.low && candle.close > 0
-          && candle.closeTime < now);
+        })).filter((candle) => isValidFuturesCandle(candle, FUTURES_INTERVAL_MS[interval], now));
         if (candles.length < 55) throw new Error(symbol + " " + interval + " için yeterli kapanmış Futures mumu yok.");
         return [interval, { indicators: calculateIndicators(candles), candles }];
       }));
