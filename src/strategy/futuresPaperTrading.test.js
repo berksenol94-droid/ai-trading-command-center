@@ -453,6 +453,26 @@ test("LONG and SHORT funding plus partial exits reconcile the full virtual walle
   }
 });
 
+test("ignores malformed or future-dated closed candles instead of triggering exits", () => {
+  const opened = openFuturesPaperPosition(createFuturesPaperState(), market(), signal("LONG"), NOW);
+  const originalCloseTime = opened.positions[0].lastProcessedCandleCloseTime;
+  const invalidCandles = [
+    { open: 100, high: 99, low: 101, close: 100, closeTime: NOW + 300_000 },
+    { open: 100, high: 105, low: 97, close: 100, closeTime: NOW + 300_001 }
+  ];
+
+  for (const candle of invalidCandles) {
+    const next = processFuturesPaperSnapshot(opened, [{
+      ...market("BTCUSDT", 100),
+      book: { bestBid: 99.9, bestAsk: 100.1, observedAt: NOW + 300_002 },
+      markPriceObservedAt: NOW + 300_002,
+      lastClosedCandle: candle
+    }], [], NOW + 300_002);
+    assert.equal(next.positions.length, 1, "invalid candle data must not close a position");
+    assert.equal(next.positions[0].lastProcessedCandleCloseTime, originalCloseTime);
+  }
+});
+
 test("funding settlement remains idempotent after a JSON persistence round-trip for LONG and SHORT", () => {
   for (const side of ["LONG", "SHORT"]) {
     const opened = openFuturesPaperPosition(
