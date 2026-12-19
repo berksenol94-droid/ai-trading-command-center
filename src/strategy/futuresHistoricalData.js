@@ -109,11 +109,11 @@ function parseContractInfo(exchangeInfo, symbols) {
     const marketLot = filters.MARKET_LOT_SIZE;
     const lot = marketLot && Number(marketLot.stepSize) > 0 ? marketLot : filters.LOT_SIZE;
     const notional = filters.NOTIONAL?.minNotional ?? filters.MIN_NOTIONAL?.notional;
-    const tickSize = Number(filters.PRICE_FILTER?.tickSize);
-    const stepSize = Number(lot?.stepSize);
-    const minQty = Number(lot?.minQty);
-    const minNotional = Number(notional);
-    const maxQty = Number(lot?.maxQty);
+    const tickSize = parseFiniteNumber(filters.PRICE_FILTER?.tickSize);
+    const stepSize = parseFiniteNumber(lot?.stepSize);
+    const minQty = parseFiniteNumber(lot?.minQty);
+    const minNotional = parseFiniteNumber(notional);
+    const maxQty = parseFiniteNumber(lot?.maxQty);
     if (![tickSize, stepSize, minQty, maxQty, minNotional].every((value) => Number.isFinite(value) && value > 0) || maxQty < minQty) {
       throw new Error(symbol + " has incomplete exchange order filters.");
     }
