@@ -74,6 +74,19 @@ test("manual market close rejects stale, future-dated and mismatched market snap
   assert.equal(closed.trades[0].exitReason, "MANUAL");
 });
 
+test("restored paper state cannot bypass the hard 5x leverage cap at entry", () => {
+  const restored = createFuturesPaperState({ startingBalance: 100 });
+  restored.settings.leverage = 25;
+  restored.settings.maxLeverage = 50;
+  const opened = openFuturesPaperPosition(restored, market(), signal("LONG"), NOW);
+  assert.equal(opened.positions.length, 1);
+  assert.equal(opened.positions[0].leverage, 5);
+  assert.equal(opened.settings.leverage, 5);
+  assert.equal(opened.settings.maxLeverage, 5);
+  assert.ok(opened.positions[0].initialMargin >=
+    opened.positions[0].entryPrice * opened.positions[0].remainingQty / 5);
+});
+
 test("Futures paper defaults are isolated margin and 5x, never live execution", () => {
   const state = createFuturesPaperState();
   assert.equal(FUTURES_PAPER_DEFAULTS.leverage, 5);
