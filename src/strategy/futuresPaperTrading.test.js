@@ -844,7 +844,7 @@ test("trade net PnL reconciles wallet after TP1, funding and final close", () =>
 });
 
 
-test("TP1 followed by later funding still reconciles after JSON restore for LONG and SHORT",
+test("TP1 followed by later funding still reconciles after JSON restore for LONG and SHORT", () => {
   for (const side of ["LONG", "SHORT"]) {
     const startingBalance = 100;
     const opened = openFuturesPaperPosition(
