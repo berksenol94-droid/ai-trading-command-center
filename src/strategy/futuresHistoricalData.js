@@ -12,18 +12,27 @@ const INTERVAL_MS = Object.freeze({
 const DEFAULT_SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"];
 const finite = (value) => typeof value === "number" && Number.isFinite(value);
 
-function normalizeKline(row) {
+export function isValidFuturesCandle(candle, intervalMs, now = Infinity) {
+  if (!candle || ![candle.openTime, candle.closeTime, candle.open, candle.high,
+    candle.low, candle.close, candle.volume].every(finite)) return false;
+  return candle.openTime >= 0 && candle.closeTime > candle.openTime &&
+    candle.open > 0 && candle.high > 0 && candle.low > 0 && candle.close > 0 &&
+    candle.high >= Math.max(candle.open, candle.close, candle.low) &&
+    candle.low <= Math.min(candle.open, candle.close, candle.high) &&
+    candle.volume >= 0 &&
+    (intervalMs == null || (candle.openTime % intervalMs === 0 &&
+      candle.closeTime === candle.openTime + intervalMs - 1)) &&
+    candle.closeTime < now;
+}
+
+function normalizeKline(row, intervalMs) {
   if (!Array.isArray(row) || row.length < 7) return null;
   const candle = {
     openTime: Number(row[0]), open: Number(row[1]), high: Number(row[2]),
     low: Number(row[3]), close: Number(row[4]), volume: Number(row[5]),
     closeTime: Number(row[6])
   };
-  if (!Object.values(candle).every(finite) || candle.openTime < 0 ||
-      candle.closeTime <= candle.openTime || candle.open <= 0 ||
-      candle.high < candle.low || candle.low <= 0 || candle.close <= 0 ||
-      candle.open < candle.low || candle.open > candle.high ||
-      candle.close < candle.low || candle.close > candle.high || candle.volume < 0) return null;
+  if (!isValidFuturesCandle(candle, intervalMs)) return null;
   return candle;
 }
 
@@ -108,7 +117,7 @@ async function fetchKlines({ fetchImpl, baseUrl, symbol, interval, startTime, en
     if (!rows.length) break;
     let lastOpen = cursor - 1;
     for (const row of rows) {
-      const candle = normalizeKline(row);
+      const candle = normalizeKline(row, intervalMs);
       if (!candle || candle.openTime < startTime || candle.openTime > endTime ||
           candle.openTime % intervalMs !== 0 || candle.closeTime !== candle.openTime + intervalMs - 1 ||
           candle.closeTime > endTime) continue;
@@ -251,9 +260,11 @@ export function buildFuturesHistoricalSignals({
   const signalsBySymbol = {};
   const diagnosticsBySymbol = {};
   for (const [symbol, input] of Object.entries(candlesBySymbol || {})) {
-    const five = [...(input || [])].filter((bar) =>
-      [bar.openTime, bar.closeTime, bar.open, bar.high, bar.low, bar.close, bar.volume].every(finite)
-    ).sort((a, b) => a.closeTime - b.closeTime);
+    const fiveByOpen = new Map();
+    for (const bar of input || []) {
+      if (isValidFuturesCandle(bar, INTERVAL_MS["5m"])) fiveByOpen.set(bar.openTime, bar);
+    }
+    const five = [...fiveByOpen.values()].sort((a, b) => a.openTime - b.openTime);
     const frames = {
       "15m": aggregateCandles(five, 15),
       "1h": aggregateCandles(five, 60),
