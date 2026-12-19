@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fetchFuturesHistoricalData, buildFuturesHistoricalSignals, isValidFuturesCandle } from "./futuresHistoricalData.js";
+import { fetchFuturesHistoricalData, buildFuturesHistoricalSignals, isValidFuturesCandle, normalizeFundingSettlementRows } from "./futuresHistoricalData.js";
 
 const INTERVAL = 300000;
 const T = Date.UTC(2026, 0, 1);
@@ -208,4 +208,25 @@ test("funding history rejects null, empty, non-integer timestamps and missing se
   assert.deepEqual(result.fundingBySymbol.BTCUSDT, [{
     fundingTime: T + INTERVAL * 5, fundingRate: 0.001, markPrice: 100
   }]);
+});
+
+
+test("normalizes dashboard funding rows without accepting null, blank or boolean coercions", () => {
+  const rows = normalizeFundingSettlementRows([
+    { fundingTime: T + 10, fundingRate: "0.001", markPrice: "100" },
+    { fundingTime: T + 20, fundingRate: null, markPrice: "100" },
+    { fundingTime: T + 30, fundingRate: "   ", markPrice: "100" },
+    { fundingTime: T + 40, fundingRate: false, markPrice: "100" },
+    { fundingTime: T + 50, fundingRate: "0.001", markPrice: null },
+    { fundingTime: T + 60, fundingRate: "0.001", markPrice: " " },
+    { fundingTime: T + 70.5, fundingRate: "0.001", markPrice: "100" },
+    { fundingTime: "", fundingRate: "0.001", markPrice: "100" },
+    { fundingTime: T + 80, fundingRate: "0.002", markPrice: "101" },
+    { fundingTime: T + 80, fundingRate: "0.003", markPrice: "102" }
+  ]);
+
+  assert.deepEqual(rows, [
+    { fundingTime: T + 10, fundingRate: 0.001, markPrice: 100 },
+    { fundingTime: T + 80, fundingRate: 0.003, markPrice: 102 }
+  ]);
 });
