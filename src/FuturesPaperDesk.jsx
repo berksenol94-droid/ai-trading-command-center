@@ -8,6 +8,7 @@ import { calculateIndicators } from "../server/indicators.js";
 import { evaluateMarket } from "./strategy/scanner.js";
 import { createLatestWriteQueue } from "./strategy/latestWriteQueue.js";
 import { isValidFuturesCandle, normalizeFundingSettlementRows, FUTURES_INTERVAL_MS } from "./strategy/futuresHistoricalData.js";
+import { normalizeUsdtPerpetualFilters } from "./strategy/futuresMarketData.js";
 
 const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "WIFUSDT"];
 const TIMEFRAMES = ["5m", "15m", "1h", "4h"];
@@ -22,31 +23,6 @@ async function getJson(path) {
   const response = await fetch(API + path, { cache: "no-store" });
   if (!response.ok) throw new Error("Binance USD-M public API HTTP " + response.status);
   return response.json();
-}
-
-function parseFilters(exchangeInfo) {
-  const bySymbol = {};
-  for (const item of exchangeInfo.symbols || []) {
-    if (!SYMBOLS.includes(item.symbol) || item.status !== "TRADING" ||
-        item.contractType !== "PERPETUAL" || item.quoteAsset !== "USDT" ||
-        item.marginAsset !== "USDT") continue;
-    const filters = Object.fromEntries((item.filters || []).map((filter) => [filter.filterType, filter]));
-    const lot = filters.MARKET_LOT_SIZE?.stepSize && Number(filters.MARKET_LOT_SIZE.stepSize) > 0
-      ? filters.MARKET_LOT_SIZE : filters.LOT_SIZE;
-    const notional = filters.NOTIONAL?.minNotional ?? filters.MIN_NOTIONAL?.notional;
-    const normalized = {
-      tickSize: Number(filters.PRICE_FILTER?.tickSize),
-      stepSize: Number(lot?.stepSize),
-      minQty: Number(lot?.minQty),
-      maxQty: Number(lot?.maxQty),
-      minNotional: Number(notional)
-    };
-    if (![normalized.tickSize, normalized.stepSize, normalized.minQty,
-      normalized.maxQty, normalized.minNotional].every((value) => Number.isFinite(value) && value > 0) ||
-      normalized.maxQty < normalized.minQty) continue;
-    bySymbol[item.symbol] = normalized;
-  }
-  return bySymbol;
 }
 
 async function fetchFuturesMarkets() {
@@ -109,7 +85,7 @@ async function fetchFuturesMarkets() {
       };
     })
   ]);
-  const filters = parseFilters(exchangeInfo);
+  const filters = normalizeUsdtPerpetualFilters(exchangeInfo, SYMBOLS);
   return rows.map((market) => {
     const exchangeFilters = filters[market.symbol];
     if (!exchangeFilters) throw new Error(market.symbol + " aktif USDT perpetual sözleşme filtreleri doğrulanamadı.");
