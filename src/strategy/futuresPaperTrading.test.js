@@ -630,7 +630,11 @@ test("ignores null or empty funding fields without advancing the settlement curs
     book: { bestBid: 99.9, bestAsk: 100.1, observedAt: fundingTime },
     fundingHistory: [
       { fundingTime, fundingRate: null, markPrice: 100 },
-      { fundingTime: "", fundingRate: 0.001, markPrice: 100 }
+      { fundingTime: "", fundingRate: 0.001, markPrice: 100 },
+      { fundingTime: "   ", fundingRate: 0.001, markPrice: 100 },
+      { fundingTime, fundingRate: "   ", markPrice: 100 },
+      { fundingTime, fundingRate: false, markPrice: 100 },
+      { fundingTime: fundingTime + 0.5, fundingRate: 0.001, markPrice: 100 }
     ]
   }], [], fundingTime);
 
