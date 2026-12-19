@@ -28,8 +28,11 @@ export const FUTURES_PAPER_DEFAULTS = Object.freeze({
 
 const round = (value, digits = 8) => Number(Number(value).toFixed(digits));
 const finitePositive = (value) => Number.isFinite(Number(value)) && Number(value) > 0;
-const finiteNumericValue = (value) =>
-  value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value));
+const finiteNumericValue = (value) => {
+  if (typeof value === "number") return Number.isFinite(value);
+  if (typeof value !== "string" || value.trim() === "") return false;
+  return Number.isFinite(Number(value));
+};
 const dayKey = (time) => new Date(time).toISOString().slice(0, 10);
 const id = () => globalThis.crypto?.randomUUID?.() || "futures-paper-" + Date.now() + "-" + Math.random().toString(36).slice(2, 9);
 
@@ -299,6 +302,7 @@ export function processFuturesPaperSnapshot(previous, markets, signals, now = Da
       : [{ fundingTime: market.fundingTime, fundingRate: market.fundingRate, markPrice: position.markPrice }];
     const settlements = fundingRows
       .filter((row) => finiteNumericValue(row?.fundingTime) &&
+        Number.isSafeInteger(Number(row.fundingTime)) && Number(row.fundingTime) > 0 &&
         Number(row.fundingTime) > Number(position.lastFundingTime || 0) &&
         Number(row.fundingTime) <= now && finiteNumericValue(row?.fundingRate))
       .sort((a, b) => Number(a.fundingTime) - Number(b.fundingTime));
