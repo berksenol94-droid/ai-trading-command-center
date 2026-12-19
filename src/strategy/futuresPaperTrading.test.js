@@ -584,3 +584,34 @@ test("funding settlement remains idempotent after a JSON persistence round-trip 
     );
   }
 });
+
+test("ignores null or empty funding fields without advancing the settlement cursor", () => {
+  const opened = openFuturesPaperPosition(
+    createFuturesPaperState({ startingBalance: 100 }),
+    market(),
+    signal("LONG"),
+    NOW
+  );
+  const fundingTime = NOW + 10_000;
+  const malformed = processFuturesPaperSnapshot(opened, [{
+    ...market("BTCUSDT", 100),
+    book: { bestBid: 99.9, bestAsk: 100.1, observedAt: fundingTime },
+    fundingHistory: [
+      { fundingTime, fundingRate: null, markPrice: 100 },
+      { fundingTime: "", fundingRate: 0.001, markPrice: 100 }
+    ]
+  }], [], fundingTime);
+
+  assert.equal(malformed.positions[0].lastFundingTime, 0);
+  assert.equal(malformed.events.filter((event) => event.type === "FUNDING").length, 0);
+
+  const validRetry = processFuturesPaperSnapshot(malformed, [{
+    ...market("BTCUSDT", 100),
+    book: { bestBid: 99.9, bestAsk: 100.1, observedAt: fundingTime + 1 },
+    markPriceObservedAt: fundingTime + 1,
+    fundingHistory: [{ fundingTime, fundingRate: 0.001, markPrice: 100 }]
+  }], [], fundingTime + 1);
+
+  assert.equal(validRetry.positions[0].lastFundingTime, fundingTime);
+  assert.equal(validRetry.events.filter((event) => event.type === "FUNDING").length, 1);
+});
