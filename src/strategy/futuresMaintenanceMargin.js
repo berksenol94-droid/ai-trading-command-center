@@ -22,7 +22,7 @@ export function normalizeMaintenanceMarginBrackets(input) {
     const floorValue = row?.notionalFloor ?? row?.notionalfloor;
     const capValue = row?.notionalCap ?? row?.notionalcap;
     const ratioValue = row?.maintMarginRatio ?? row?.maintmarginratio;
-    const cumValue = row?.cum === undefined ? 0 : row.cum;
+    const cumValue = row?.cum;
     const leverageValue = row?.initialLeverage;
     return {
       notionalFloor: parseBracketNumber(floorValue),
