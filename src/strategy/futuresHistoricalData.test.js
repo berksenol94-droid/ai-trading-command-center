@@ -16,7 +16,7 @@ const exchangeInfo = (symbol = "BTCUSDT") => ({
     symbol, status: "TRADING", contractType: "PERPETUAL",
     quoteAsset: "USDT", marginAsset: "USDT",
     filters: [
-      { filterType: "PRICE_FILTER", tickSize: "0.01" },
+      { filterType: "PRICE_FILTER", minPrice: "0.01", maxPrice: "1000000", tickSize: "0.01" },
       { filterType: "LOT_SIZE", stepSize: "0.001", minQty: "0.001", maxQty: "1000" },
       { filterType: "MIN_NOTIONAL", notional: "5" }
     ]
@@ -43,6 +43,9 @@ test("fetches and validates contract, mark-price and funding history using publi
   assert.equal(result.fundingBySymbol.BTCUSDT[0].fundingRate, 0.0001);
   assert.equal(result.contractInfoBySymbol.BTCUSDT.contractType, "PERPETUAL");
   assert.equal(result.contractInfoBySymbol.BTCUSDT.stepSize, 0.001);
+  assert.equal(result.contractInfoBySymbol.BTCUSDT.minPrice, 0.01);
+  assert.equal(result.contractInfoBySymbol.BTCUSDT.maxPrice, 1000000);
+  assert.equal(result.contractInfoBySymbol.BTCUSDT.maxNotional, null);
   assert.equal(calls.length, 4);
   assert.ok(calls.some((url) => url.pathname === "/fapi/v1/markPriceKlines"));
 });
@@ -132,6 +135,7 @@ test("historical signal prefixes are unchanged when later candles are appended",
 test("historical contract filters reject null, blank and boolean numeric coercions", async () => {
   const mutations = [
     (info) => { info.symbols[0].filters[0].tickSize = true; },
+    (info) => { info.symbols[0].filters[0].maxPrice = null; },
     (info) => { info.symbols[0].filters[1].stepSize = null; },
     (info) => { info.symbols[0].filters[1].minQty = " "; },
     (info) => { info.symbols[0].filters[1].maxQty = false; },
