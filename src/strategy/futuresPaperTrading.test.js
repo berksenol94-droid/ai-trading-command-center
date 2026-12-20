@@ -74,6 +74,23 @@ test("market entries accept disabled PRICE_FILTER bounds and align quantity from
   assert.ok(Math.abs(stepUnits - Math.round(stepUnits)) < 1e-8);
 });
 
+test("fresh Mark Price still triggers isolated liquidation when order-book data is stale or absent", () => {
+  const opened = openFuturesPaperPosition(createFuturesPaperState(), market(), signal("LONG"), NOW);
+  assert.equal(opened.positions.length, 1);
+
+  const markOnly = {
+    symbol: "BTCUSDT",
+    markPrice: 70,
+    markPriceObservedAt: NOW + 1
+  };
+  const liquidated = processFuturesPaperSnapshot(opened, [markOnly], [], NOW + 1);
+
+  assert.equal(liquidated.positions.length, 0);
+  assert.equal(liquidated.trades[0].status, "CLOSED");
+  assert.equal(liquidated.trades[0].exitReason, "LIQUIDATION");
+  assert.equal(liquidated.trades[0].liquidationMarkPrice, 70);
+});
+
 test("manual market close rejects stale, future-dated and mismatched market snapshots", () => {
   const opened = openFuturesPaperPosition(createFuturesPaperState(), market(), signal("LONG"), NOW);
   const positionId = opened.positions[0].id;
