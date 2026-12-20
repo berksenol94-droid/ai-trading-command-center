@@ -5,6 +5,7 @@ import {
   FUTURES_INTERVAL_MS
 } from "../src/strategy/futuresHistoricalData.js";
 import { runFuturesBacktest } from "../src/strategy/futuresBacktest.js";
+import { readFile } from "node:fs/promises";
 
 const DAY_MS = 86_400_000;
 const args = Object.fromEntries(process.argv.slice(2).map((item) => {
@@ -33,13 +34,34 @@ if (!Number.isFinite(minCoveragePct) || minCoveragePct < 95 || minCoveragePct > 
 
 const interval = "5m";
 const intervalMs = FUTURES_INTERVAL_MS[interval];
-const endTime = Math.floor((Date.now() - intervalMs) / intervalMs) * intervalMs - 1;
+const requestedEndDate = args["end-date"] ? new Date(String(args["end-date"]) + "T23:59:59.999Z") : null;
+if (requestedEndDate && (Number.isNaN(requestedEndDate.getTime()) ||
+    requestedEndDate.toISOString().slice(0, 10) !== String(args["end-date"]))) {
+  throw new Error("--end-date must use YYYY-MM-DD.");
+}
+const endTime = requestedEndDate
+  ? requestedEndDate.getTime()
+  : Math.floor((Date.now() - intervalMs) / intervalMs) * intervalMs - 1;
 const outOfSampleStart = endTime - days * DAY_MS + 1;
 const startTime = outOfSampleStart - warmupDays * DAY_MS;
-console.error("Downloading public Binance USDⓈ-M history. No private credentials or real orders are used.");
-const history = await fetchFuturesHistoricalData({
-  symbols, interval, startTime, endTime, minCoveragePct, includeMarkPrice: true
-});
+let history;
+if (args["data-file"]) {
+  console.error("Loading checksum-verified Binance Vision archive data. No private credentials or real orders are used.");
+  history = JSON.parse(await readFile(String(args["data-file"]), "utf8"));
+  if (history.source !== "BINANCE_VISION_CHECKSUM_VERIFIED_USDM_ARCHIVE") {
+    throw new Error("--data-file is not a recognized Binance Vision archive export.");
+  }
+  if (history.startTime > startTime || history.endTime < endTime ||
+      symbols.some((symbol) => !history.candlesBySymbol?.[symbol] ||
+        !history.markPriceCandlesBySymbol?.[symbol] || !history.fundingBySymbol?.[symbol])) {
+    throw new Error("Binance Vision archive file does not cover the requested symbols and warm-up/backtest window.");
+  }
+} else {
+  console.error("Downloading public Binance USDⓈ-M history. No private credentials or real orders are used.");
+  history = await fetchFuturesHistoricalData({
+    symbols, interval, startTime, endTime, minCoveragePct, includeMarkPrice: true
+  });
+}
 const generated = buildFuturesHistoricalSignals({
   candlesBySymbol: history.candlesBySymbol,
   threshold: 65,
@@ -98,6 +120,9 @@ const bySide = Object.fromEntries(["LONG", "SHORT"].map((side) => {
 const output = {
   mode: folds > 1 ? "BINANCE_USDM_FUTURES_WALK_FORWARD_PAPER" : "BINANCE_USDM_FUTURES_HISTORICAL_PAPER",
   safety: "PAPER_ONLY_NO_AUTHENTICATED_ORDERS",
+  dataSource: history.source,
+  contractExchangeFiltersApplied: Boolean(history.contractInfoBySymbol),
+  fundingMarkPriceMethod: history.fundingMarkPriceMethod || "BINANCE_FUNDING_SETTLEMENT_MARK_PRICE_API",
   symbols,
   interval,
   warmupDays,
