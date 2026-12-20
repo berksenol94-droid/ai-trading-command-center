@@ -72,15 +72,22 @@ function validClosedCandle(candle, now, lastProcessedCloseTime = 0) {
 }
 
 function normalizeQuantity(raw, price, filters) {
-  if (!filters || !finiteNonNegative(filters.minPrice) || !finitePositive(filters.maxPrice) ||
-      Number(price) < Number(filters.minPrice) || Number(price) > Number(filters.maxPrice) ||
-      !finitePositive(filters.tickSize) || !finitePositive(filters.stepSize) ||
+  if (!filters || !finiteNonNegative(filters.minPrice) ||
+      !finiteNonNegative(filters.maxPrice) || !finiteNonNegative(filters.tickSize) ||
+      (Number(filters.minPrice) > 0 && Number(price) < Number(filters.minPrice)) ||
+      (Number(filters.maxPrice) > 0 && Number(price) > Number(filters.maxPrice)) ||
+      // This simulator models market taker fills: PRICE_FILTER tickSize=0
+      // disables tick validation and a positive tick is not a market-price rounding rule.
+      !finitePositive(filters.stepSize) ||
       !finitePositive(filters.minQty) || !finitePositive(filters.maxQty) ||
       !finitePositive(filters.minNotional) ||
       (filters.maxNotional != null && !finitePositive(filters.maxNotional)) ||
       !Number.isFinite(raw) || raw <= 0 || !finitePositive(price)) return null;
   const step = Number(filters.stepSize);
-  const qty = Math.floor((raw + step * 1e-10) / step) * step;
+  const minQty = Number(filters.minQty);
+  if (raw < minQty) return null;
+  // Binance LOT_SIZE is anchored at minQty: (quantity - minQty) % stepSize = 0.
+  const qty = minQty + Math.floor((raw - minQty + step * 1e-10) / step) * step;
   const decimals = Math.min(12, (String(step).split(".")[1] || "").length + 2);
   const quantity = Number(qty.toFixed(decimals));
   const notional = quantity * price;
