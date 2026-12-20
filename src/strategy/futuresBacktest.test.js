@@ -193,3 +193,41 @@ test("does not substitute contract close for a missing historical funding settle
   assert.equal(result.metrics.fundingNetPaid, 0);
   assert.equal(result.trades[0].fundingPaid, 0);
 });
+
+test("anchors Futures quantity steps at minQty and enforces maxNotional", () => {
+  const result = runFuturesBacktest({
+    candlesBySymbol: { BTCUSDT: bars([[100,101,99,100],[100,101,99,100],[100,101,99,100]]) },
+    contractInfoBySymbol: {
+      BTCUSDT: { tickSize: 0.5, stepSize: 0.003, minQty: 0.002, maxQty: 100, minNotional: 0.1 }
+    },
+    signalsBySymbol: { BTCUSDT: [longSignal(T + 300000 - 1)] }
+  });
+  assert.equal(result.trades.length, 1);
+  const units = (result.trades[0].quantity - 0.002) / 0.003;
+  assert.ok(Math.abs(units - Math.round(units)) < 1e-8);
+
+  const capped = runFuturesBacktest({
+    candlesBySymbol: { BTCUSDT: bars([[100,101,99,100],[100,101,99,100],[100,101,99,100]]) },
+    contractInfoBySymbol: {
+      BTCUSDT: { tickSize: 0.5, stepSize: 0.001, minQty: 0.001, maxQty: 100, minNotional: 0.1, maxNotional: 5 }
+    },
+    signalsBySymbol: { BTCUSDT: [longSignal(T + 300000 - 1)] }
+  });
+  assert.equal(capped.trades.length, 0);
+});
+
+test("rounds LONG stop down and target up to conservative Binance price ticks", () => {
+  const result = runFuturesBacktest({
+    candlesBySymbol: { BTCUSDT: bars([[100,101,99,100],[100,101,99,100],[100,101,99,100]]) },
+    contractInfoBySymbol: {
+      BTCUSDT: { tickSize: 0.5, stepSize: 0.001, minQty: 0.001, maxQty: 100, minNotional: 0.1 }
+    },
+    signalsBySymbol: { BTCUSDT: [{
+      signalCandleCloseTime: T + 300000 - 1, decision: "LONG",
+      tradePlan: { stop: 98.2, target1: 103, target2: 106.2 }
+    }] }
+  });
+  assert.equal(result.trades.length, 1);
+  assert.equal(result.trades[0].stop, 98);
+  assert.equal(result.trades[0].target2, 106.5);
+});
