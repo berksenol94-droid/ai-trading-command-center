@@ -29,8 +29,15 @@ jobs:
         with:
           node-version: 22
       - run: npm install
-      - name: Run 30-day public Binance USDⓈ-M Futures paper backtest
-        run: node scripts/run-futures-backtest.js --days=30 --folds=1 --warmup-days=15 --symbols=BTCUSDT,ETHUSDT,SOLUSDT,WIFUSDT --min-coverage=99.5 > futures-backtest-report.json
+      - name: Download checksum-verified Binance Vision USD-M archives
+        run: |
+          END_DATE=$(date -u -d "$(date -u +%Y-%m-01) -1 day" +%F)
+          START_DATE=$(date -u -d "$END_DATE -44 days" +%F)
+          echo "END_DATE=$END_DATE" >> "$GITHUB_ENV"
+          python3 -m py_compile scripts/download-futures-archive.py
+          python3 scripts/download-futures-archive.py --start="$START_DATE" --end="$END_DATE" --symbols=BTCUSDT,ETHUSDT,SOLUSDT,WIFUSDT --interval=5m --output=futures-archive-data.json
+      - name: Run 30-day Binance USD-M Futures archive paper backtest
+        run: node scripts/run-futures-backtest.js --days=30 --end-date="$END_DATE" --data-file=futures-archive-data.json --folds=1 --warmup-days=15 --symbols=BTCUSDT,ETHUSDT,SOLUSDT,WIFUSDT --min-coverage=99.5 > futures-backtest-report.json
       - uses: actions/upload-artifact@v4
         with:
           name: futures-paper-backtest-${{ github.run_id }}
