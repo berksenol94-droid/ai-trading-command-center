@@ -40,8 +40,11 @@ export function normalizeUsdtPerpetualFilters(exchangeInfo, symbols) {
       minNotional: parseFinite(minNotional),
       maxNotional: maxNotional === undefined ? null : parseFinite(maxNotional)
     };
-    if (!nonNegative(normalized.minPrice) || !positive(normalized.maxPrice) ||
-        !positive(normalized.tickSize) || normalized.maxPrice < normalized.minPrice ||
+    // Binance PRICE_FILTER values of zero disable that individual rule.
+    // Preserve zero maxPrice/tickSize rather than rejecting valid market contracts.
+    if (!nonNegative(normalized.minPrice) || !nonNegative(normalized.maxPrice) ||
+        !nonNegative(normalized.tickSize) ||
+        (normalized.maxPrice > 0 && normalized.maxPrice < normalized.minPrice) ||
         ![normalized.stepSize, normalized.minQty, normalized.maxQty,
           normalized.minNotional].every(positive) ||
         normalized.maxQty < normalized.minQty ||
