@@ -128,7 +128,8 @@ def main():
         expected_last = ((end_ms - interval_ms + 1) // interval_ms) * interval_ms
         expected = max(0, (expected_last - expected_first) // interval_ms + 1)
         coverage = round(len(contract) / expected * 100, 4) if expected else 100.0
-        relevant_mark_count = sum(1 for bar in mark if bar["openTime"] >= start_ms)\n        mark_coverage = round(relevant_mark_count / expected * 100, 4) if expected else 100.0
+        relevant_mark_count = sum(1 for bar in mark if bar["openTime"] >= start_ms)
+        mark_coverage = round(relevant_mark_count / expected * 100, 4) if expected else 100.0
         if coverage < 99.5 or mark_coverage < 99.5:
             raise RuntimeError(f"{symbol}: archive coverage below 99.5% (contract={coverage}%, mark={mark_coverage}%)")
         result["candlesBySymbol"][symbol] = contract
