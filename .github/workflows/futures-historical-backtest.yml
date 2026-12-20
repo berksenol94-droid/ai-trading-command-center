@@ -1,6 +1,8 @@
 name: Futures historical paper backtest
 
 on:
+  push:
+    branches: ["feat/**"]
   workflow_dispatch:
     inputs:
       days:
