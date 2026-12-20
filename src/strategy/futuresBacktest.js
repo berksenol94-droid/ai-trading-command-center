@@ -273,7 +273,7 @@ export function runFuturesBacktest({
         if (!finite(mark) || mark <= 0) continue;
         const payment = direction(p.side) * row.fundingRate * mark * p.qty;
         p.margin -= payment;
-        p.fundingPaid -= payment;
+        p.fundingPaid += payment;
         fundingNetPaid += payment;
         p.lastFundingTime = row.fundingTime;
       }
