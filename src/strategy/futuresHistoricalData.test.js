@@ -32,7 +32,7 @@ test("fetches and validates contract, mark-price and funding history using publi
     if (parsed.pathname.endsWith("/fundingRate")) {
       return response([{ fundingTime: T + INTERVAL, fundingRate: "0.0001", markPrice: "100" }]);
     }
-    return response([row(T), row(T + INTERVAL)]);
+    return response(Array.from({ length: 6 }, (_, index) => row(T + index * INTERVAL)));
   };
   const result = await fetchFuturesHistoricalData({
     symbols: ["BTCUSDT"], startTime: T, endTime: T + INTERVAL * 2 - 1, fetchImpl
@@ -153,7 +153,7 @@ test("historical contract filters reject null, blank and boolean numeric coercio
     await assert.rejects(() => fetchFuturesHistoricalData({
       symbols: ["BTCUSDT"], startTime: T, endTime: T + INTERVAL * 2 - 1,
       fetchImpl, includeMarkPrice: false
-    }), /incomplete exchange order filters/);
+    }), /inactive, non-USDT perpetual or incomplete exchange filter set/);
   }
 });
 
@@ -170,7 +170,7 @@ test("rejects symbols that are not active USDⓈ-M USDT perpetual contracts", as
   await assert.rejects(() => fetchFuturesHistoricalData({
     symbols: ["BTCUSDT"], startTime: T, endTime: T + INTERVAL * 2 - 1,
     fetchImpl, includeMarkPrice: false
-  }), /not an active Binance USDⓈ-M USDT perpetual/);
+  }), /inactive, non-USDT perpetual or incomplete exchange filter set/);
 });
 
 test("rejects misaligned historical candle timestamps and invalid coverage thresholds", async () => {
