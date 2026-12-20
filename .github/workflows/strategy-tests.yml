@@ -17,3 +17,23 @@ jobs:
       - run: npm test
       - run: node --check scripts/run-futures-backtest.js
       - run: npm run build
+
+  historical-paper-backtest:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feat/')
+    needs: test-and-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - name: Run 30-day public Binance USDⓈ-M Futures paper backtest
+        run: node scripts/run-futures-backtest.js --days=30 --folds=1 --warmup-days=15 --symbols=BTCUSDT,ETHUSDT,SOLUSDT,WIFUSDT --min-coverage=99.5 > futures-backtest-report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: futures-paper-backtest-${{ github.run_id }}
+          path: futures-backtest-report.json
+          if-no-files-found: error
+          retention-days: 30
