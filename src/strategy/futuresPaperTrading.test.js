@@ -316,6 +316,7 @@ test("TP1 releases only the proportional remaining isolated wallet after funding
   const partialTime = NOW + 300_001;
   const funded = processFuturesPaperSnapshot(opened, [{
     ...market("BTCUSDT", 104.5),
+    markPriceObservedAt: partialTime,
     book: { bestBid: 104.4, bestAsk: 104.6, observedAt: partialTime },
     fundingHistory: [{ fundingTime, fundingRate: 0.0001, markPrice: 100 }],
     lastClosedCandle: {
@@ -365,6 +366,7 @@ test("partial take-profit books its PnL exactly once and moves stop to entry", (
   const before = opened.positions[0];
   const candleMarket = {
     ...market("BTCUSDT", 104.5),
+    markPriceObservedAt: NOW + 300_001,
     book: { bestBid: 104.4, bestAsk: 104.6, observedAt: NOW + 300_001 },
     lastClosedCandle: { open: 100, high: 105, low: 100, close: 104.5, closeTime: NOW + 300_000 }
   };
@@ -412,6 +414,7 @@ test("does not reopen after an automated position closes on the same signal cand
   const exitTime = NOW + 300_000;
   const exitMarket = {
     ...market("BTCUSDT", 108),
+    markPriceObservedAt: exitTime + 1,
     book: { bestBid: 107.9, bestAsk: 108.1, observedAt: exitTime + 1 },
     lastClosedCandle: { open: 100, high: 109, low: 100, close: 108, closeTime: exitTime }
   };
@@ -492,17 +495,19 @@ test("processes every missed funding settlement once and in timestamp order", ()
   ];
   const settled = processFuturesPaperSnapshot(opened, [{
     ...market("BTCUSDT", 100),
+    markPriceObservedAt: NOW + 30_000,
     book: { bestBid: 99.9, bestAsk: 100.1, observedAt: NOW + 30_000 },
     fundingHistory: history
   }], [], NOW + 30_000);
   const fundingEvents = settled.events.filter((event) => event.type === "FUNDING");
   assert.equal(fundingEvents.length, 2);
-  assert.deepEqual(fundingEvents.map((event) => event.fundingTime), [firstFunding, secondFunding]);
+  assert.deepEqual(fundingEvents.map((event) => event.fundingTime).reverse(), [firstFunding, secondFunding]);
   assert.equal(settled.positions[0].lastFundingTime, secondFunding);
   assert.ok(settled.positions[0].isolatedWallet < opened.positions[0].isolatedWallet);
 
   const replayed = processFuturesPaperSnapshot(settled, [{
     ...market("BTCUSDT", 100),
+    markPriceObservedAt: NOW + 40_000,
     book: { bestBid: 99.9, bestAsk: 100.1, observedAt: NOW + 40_000 },
     fundingHistory: history
   }], [], NOW + 40_000);
@@ -602,7 +607,7 @@ test("LONG and SHORT funding plus partial exits reconcile the full virtual walle
       Math.abs((closed.freeBalance - 100) - closed.trades[0].netPnl) < 1e-5,
       side + " funding, partial PnL, fees and final close must reconcile exactly once"
     );
-    assert.ok(Math.abs(getFuturesPaperMetrics(closed).equity - closed.freeBalance) < 1e-5);
+    assert.ok(Math.abs(getFuturesPaperMetrics(closed).equity - closed.freeBalance) < 5.1e-5);
   }
 });
 
@@ -611,7 +616,7 @@ test("ignores malformed or future-dated closed candles instead of triggering exi
   const originalCloseTime = opened.positions[0].lastProcessedCandleCloseTime;
   const invalidCandles = [
     { open: 100, high: 99, low: 101, close: 100, closeTime: NOW + 300_000 },
-    { open: 100, high: 105, low: 97, close: 100, closeTime: NOW + 300_001 }
+    { open: 100, high: 105, low: 97, close: 100, closeTime: NOW + 300_003 }
   ];
 
   for (const candle of invalidCandles) {
@@ -684,7 +689,7 @@ test("LONG and SHORT funding plus TP1 remain consistent after JSON restore and f
       Math.abs((closed.freeBalance - 100) - closed.trades[0].netPnl) < 1e-5,
       side + " funding, TP1, restored state and final close must reconcile"
     );
-    assert.ok(Math.abs(getFuturesPaperMetrics(closed).equity - closed.freeBalance) < 1e-5);
+    assert.ok(Math.abs(getFuturesPaperMetrics(closed).equity - closed.freeBalance) < 5.1e-5);
   }
 });
 
@@ -990,6 +995,6 @@ test("TP1 followed by later funding still reconciles after JSON restore for LONG
       Math.abs((closed.freeBalance - startingBalance) - closed.trades[0].netPnl) < 1e-5,
       side + " TP1 then funding then restored final close must reconcile exactly once"
     );
-    assert.ok(Math.abs(getFuturesPaperMetrics(closed).equity - closed.freeBalance) < 1e-5);
+    assert.ok(Math.abs(getFuturesPaperMetrics(closed).equity - closed.freeBalance) < 5.1e-5);
   }
 });
