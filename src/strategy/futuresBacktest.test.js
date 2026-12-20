@@ -69,6 +69,8 @@ test("charges positive funding to LONG and credits it to SHORT", () => {
   });
   assert.ok(long.metrics.fundingNetPaid > 0);
   assert.ok(short.metrics.fundingNetPaid < 0);
+  assert.ok(long.trades[0].fundingPaid > 0, "LONG records positive funding paid");
+  assert.ok(short.trades[0].fundingPaid < 0, "SHORT records funding received as a negative paid amount");
 });
 
 test("rejects invalid settings and insufficient candle history", () => {
