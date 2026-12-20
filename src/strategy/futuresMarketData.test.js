@@ -59,8 +59,6 @@ test("rejects incomplete, coercible and inconsistent exchange filters", () => {
       f.filterType === "MARKET_LOT_SIZE" ? { ...f, minQty: true } : f) },
     { ...valid, symbol: "XRPUSDT", filters: valid.filters.map((f) =>
       f.filterType === "MARKET_LOT_SIZE" ? { ...f, maxQty: "0.0001" } : f) },
-    { ...valid, symbol: "ADAUSDT", filters: valid.filters.map((f) =>
-      f.filterType === "PRICE_FILTER" ? { ...f, maxPrice: "0" } : f) },
     { ...valid, symbol: "DOGEUSDT", filters: valid.filters.map((f) =>
       f.filterType === "PRICE_FILTER" ? { ...f, maxPrice: "0.01" } : f) },
     { ...valid, symbol: "LINKUSDT", filters: [
@@ -70,5 +68,18 @@ test("rejects incomplete, coercible and inconsistent exchange filters", () => {
   ];
   const result = normalizeUsdtPerpetualFilters({ symbols: invalidRows },
     ["ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "ADAUSDT", "DOGEUSDT", "LINKUSDT"]);
-  assert.deepEqual(result, {});
+  assert.deepEqual(Object.keys(result), []);
+});
+
+test("accepts zero PRICE_FILTER values as disabled Binance rules", () => {
+  const disabled = {
+    ...valid,
+    filters: valid.filters.map((filter) => filter.filterType === "PRICE_FILTER"
+      ? { ...filter, minPrice: "0", maxPrice: "0", tickSize: "0" }
+      : filter)
+  };
+  const result = normalizeUsdtPerpetualFilters({ symbols: [disabled] }, ["BTCUSDT"]);
+  assert.equal(result.BTCUSDT.minPrice, 0);
+  assert.equal(result.BTCUSDT.maxPrice, 0);
+  assert.equal(result.BTCUSDT.tickSize, 0);
 });
