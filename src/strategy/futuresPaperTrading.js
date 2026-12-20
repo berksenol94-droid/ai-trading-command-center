@@ -42,15 +42,19 @@ function record(state, type, message, details = {}) {
   state.events = state.events.slice(0, 200);
 }
 
-function validMarket(market, now, maxAgeMs) {
-  const book = market?.book;
+function validMarkPrice(market, now, maxAgeMs) {
   const markObservedAt = Number(market?.markPriceObservedAt);
   return finitePositive(market?.markPrice) &&
-    Number.isFinite(markObservedAt) && now >= markObservedAt &&
-    now - markObservedAt <= maxAgeMs &&
+    Number.isSafeInteger(markObservedAt) && now >= markObservedAt &&
+    now - markObservedAt <= maxAgeMs;
+}
+
+function validMarket(market, now, maxAgeMs) {
+  const book = market?.book;
+  return validMarkPrice(market, now, maxAgeMs) &&
     book && finitePositive(book.bestBid) && finitePositive(book.bestAsk) &&
     book.bestAsk > book.bestBid &&
-    Number.isFinite(book.observedAt) && now >= book.observedAt &&
+    Number.isSafeInteger(book.observedAt) && now >= book.observedAt &&
     now - book.observedAt <= maxAgeMs;
 }
 
@@ -318,7 +322,10 @@ export function processFuturesPaperSnapshot(previous, markets, signals, now = Da
   const marketBySymbol = Object.fromEntries(markets.map((m) => [m.symbol, m]));
   for (const position of [...state.positions]) {
     const market = marketBySymbol[position.symbol];
-    if (!market || !validMarket(market, now, state.settings.maxDataAgeMs)) continue;
+    // Liquidation and funding are driven by Mark Price, not the order book.
+    // A stale/missing depth snapshot must never suppress a fresh Mark Price
+    // maintenance-margin check for an already-open isolated position.
+    if (!market || !validMarkPrice(market, now, state.settings.maxDataAgeMs)) continue;
     if (market.maintenanceMarginBrackets != null &&
         !normalizeMaintenanceMarginBrackets(market.maintenanceMarginBrackets).length) continue;
     const currentTiers = normalizeMaintenanceMarginBrackets(market.maintenanceMarginBrackets || position.maintenanceMarginBrackets);
