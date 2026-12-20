@@ -37,7 +37,19 @@ jobs:
         with:
           node-version: 22
       - run: npm install
-      - name: Download public Futures history and run paper backtest
+      - name: Download checksum-verified Binance Vision USD-M archives
+        env:
+          DAYS: ${{ inputs.days }}
+          WARMUP_DAYS: ${{ inputs.warmup_days }}
+          SYMBOLS: ${{ inputs.symbols }}
+        run: |
+          END_DATE=$(date -u -d "$(date -u +%Y-%m-01) -1 day" +%F)
+          TOTAL_DAYS=$((DAYS + WARMUP_DAYS - 1))
+          START_DATE=$(date -u -d "$END_DATE -$TOTAL_DAYS days" +%F)
+          echo "END_DATE=$END_DATE" >> "$GITHUB_ENV"
+          python3 -m py_compile scripts/download-futures-archive.py
+          python3 scripts/download-futures-archive.py --start="$START_DATE" --end="$END_DATE" --symbols="$SYMBOLS" --interval=5m --output=futures-archive-data.json
+      - name: Run Binance USD-M Futures archive paper backtest
         env:
           DAYS: ${{ inputs.days }}
           FOLDS: ${{ inputs.folds }}
@@ -46,6 +58,8 @@ jobs:
         run: |
           node scripts/run-futures-backtest.js \
             --days="$DAYS" \
+            --end-date="$END_DATE" \
+            --data-file=futures-archive-data.json \
             --folds="$FOLDS" \
             --warmup-days="$WARMUP_DAYS" \
             --symbols="$SYMBOLS" \
