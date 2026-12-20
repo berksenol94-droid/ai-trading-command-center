@@ -55,6 +55,25 @@ test("rejects paper entries outside PRICE_FILTER bounds and above NOTIONAL max",
   assert.equal(openFuturesPaperPosition(state, maxNotional, signal("LONG"), NOW).positions.length, 0);
 });
 
+test("market entries accept disabled PRICE_FILTER bounds and align quantity from minQty", () => {
+  const state = createFuturesPaperState({ startingBalance: 100 });
+  const snapshot = market();
+  snapshot.exchangeFilters = {
+    ...filters,
+    minPrice: 0,
+    maxPrice: 0,
+    tickSize: 0,
+    minQty: 0.002,
+    stepSize: 0.003
+  };
+  const opened = openFuturesPaperPosition(state, snapshot, signal("LONG"), NOW);
+  assert.equal(opened.positions.length, 1);
+  const quantity = opened.positions[0].remainingQty;
+  assert.ok(quantity >= 0.002);
+  const stepUnits = (quantity - 0.002) / 0.003;
+  assert.ok(Math.abs(stepUnits - Math.round(stepUnits)) < 1e-8);
+});
+
 test("manual market close rejects stale, future-dated and mismatched market snapshots", () => {
   const opened = openFuturesPaperPosition(createFuturesPaperState(), market(), signal("LONG"), NOW);
   const positionId = opened.positions[0].id;
