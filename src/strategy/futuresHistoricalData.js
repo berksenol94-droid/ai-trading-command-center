@@ -1,6 +1,7 @@
 import { calculateIndicators } from "../../server/indicators.js";
 import { evaluateMarket, TIMEFRAMES } from "./scanner.js";
 import { aggregateCandles } from "./backtest.js";
+import { normalizeUsdtPerpetualFilters } from "./futuresMarketData.js";
 
 const API = "https://fapi.binance.com";
 const INTERVAL_MS = Object.freeze({
@@ -97,33 +98,20 @@ async function getJson(fetchImpl, url) {
 }
 
 function parseContractInfo(exchangeInfo, symbols) {
+  const normalizedBySymbol = normalizeUsdtPerpetualFilters(exchangeInfo, symbols);
   const records = new Map((exchangeInfo?.symbols || []).map((item) => [item.symbol, item]));
   const result = {};
   for (const symbol of symbols) {
     const item = records.get(symbol);
-    if (!item || item.status !== "TRADING" || item.contractType !== "PERPETUAL" ||
-        item.quoteAsset !== "USDT" || item.marginAsset !== "USDT") {
-      throw new Error(symbol + " is not an active Binance USDⓈ-M USDT perpetual contract.");
-    }
-    const filters = Object.fromEntries((item.filters || []).map((filter) => [filter.filterType, filter]));
-    const marketLot = filters.MARKET_LOT_SIZE;
-    const lot = marketLot && Number(marketLot.stepSize) > 0 ? marketLot : filters.LOT_SIZE;
-    const notional = filters.NOTIONAL?.minNotional ?? filters.MIN_NOTIONAL?.notional;
-    const tickSize = parseFiniteNumber(filters.PRICE_FILTER?.tickSize);
-    const stepSize = parseFiniteNumber(lot?.stepSize);
-    const minQty = parseFiniteNumber(lot?.minQty);
-    const minNotional = parseFiniteNumber(notional);
-    const maxQty = parseFiniteNumber(lot?.maxQty);
-    if (![tickSize, stepSize, minQty, maxQty, minNotional].every((value) => Number.isFinite(value) && value > 0) || maxQty < minQty) {
-      throw new Error(symbol + " has incomplete exchange order filters.");
+    const filters = normalizedBySymbol[symbol];
+    if (!item || !filters) {
+      throw new Error(symbol + " has an inactive, non-USDT perpetual or incomplete exchange filter set.");
     }
     result[symbol] = {
       contractType: item.contractType,
       quoteAsset: item.quoteAsset,
       marginAsset: item.marginAsset,
-      tickSize, stepSize, minQty,
-      maxQty,
-      minNotional
+      ...filters
     };
   }
   return result;
