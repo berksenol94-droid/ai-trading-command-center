@@ -45,7 +45,7 @@ def csv_rows(zip_bytes):
         rows = rows[1:]
     return rows
 
-def load_klines(symbol, interval, dataset, start_ms, end_ms, months):
+def load_klines(symbol, interval, dataset, start_ms, end_ms, months, data_start_ms=None):
     bars = {}
     for month in months:
         filename = f"{symbol}-{interval}-{month}.zip"
@@ -62,7 +62,7 @@ def load_klines(symbol, interval, dataset, start_ms, end_ms, months):
                 }
             except (ValueError, TypeError):
                 continue
-            if start_ms <= bar["openTime"] <= end_ms and bar["closeTime"] <= end_ms:
+            if (start_ms if data_start_ms is None else data_start_ms) <= bar["openTime"] <= end_ms and bar["closeTime"] <= end_ms:
                 bars[bar["openTime"]] = bar
     return sorted(bars.values(), key=lambda item: item["openTime"])
 
@@ -113,7 +113,7 @@ def main():
     for symbol in symbols:
         print(f"Downloading {symbol} contract, mark-price and funding archives...", file=sys.stderr)
         contract = load_klines(symbol, args.interval, "klines", start_ms, end_ms, months)
-        mark = load_klines(symbol, args.interval, "markPriceKlines", start_ms, end_ms, months)
+        mark = load_klines(symbol, args.interval, "markPriceKlines", start_ms, end_ms, months, data_start_ms=start_ms - interval_ms)
         funding = load_funding(symbol, start_ms, end_ms, months)
         if not contract or not mark:
             raise RuntimeError(f"{symbol}: Binance archive returned no contract or mark-price candles")
@@ -128,7 +128,7 @@ def main():
         expected_last = ((end_ms - interval_ms + 1) // interval_ms) * interval_ms
         expected = max(0, (expected_last - expected_first) // interval_ms + 1)
         coverage = round(len(contract) / expected * 100, 4) if expected else 100.0
-        mark_coverage = round(len(mark) / expected * 100, 4) if expected else 100.0
+        relevant_mark_count = sum(1 for bar in mark if bar["openTime"] >= start_ms)\n        mark_coverage = round(relevant_mark_count / expected * 100, 4) if expected else 100.0
         if coverage < 99.5 or mark_coverage < 99.5:
             raise RuntimeError(f"{symbol}: archive coverage below 99.5% (contract={coverage}%, mark={mark_coverage}%)")
         result["candlesBySymbol"][symbol] = contract
@@ -136,7 +136,7 @@ def main():
         result["fundingBySymbol"][symbol] = funding
         result["coverageBySymbol"][symbol] = {
             "contract": {"expectedCandles": expected, "receivedCandles": len(contract), "coveragePct": coverage},
-            "markPrice": {"expectedCandles": expected, "receivedCandles": len(mark), "coveragePct": mark_coverage},
+            "markPrice": {"expectedCandles": expected, "receivedCandles": relevant_mark_count, "coveragePct": mark_coverage},
             "fundingRows": len(funding)
         }
         print(f"{symbol}: contract={len(contract)} mark={len(mark)} funding={len(funding)}", file=sys.stderr)
