@@ -104,8 +104,12 @@ function parseContractInfo(exchangeInfo, symbols) {
   for (const symbol of symbols) {
     const item = records.get(symbol);
     const filters = normalizedBySymbol[symbol];
-    if (!item || !filters) {
-      throw new Error(symbol + " has an inactive, non-USDT perpetual or incomplete exchange filter set.");
+    if (!item || item.status !== "TRADING" || item.contractType !== "PERPETUAL" ||
+        item.quoteAsset !== "USDT" || item.marginAsset !== "USDT") {
+      throw new Error(symbol + " is not an active Binance USDⓈ-M USDT perpetual contract.");
+    }
+    if (!filters) {
+      throw new Error(symbol + " has incomplete exchange order filters.");
     }
     result[symbol] = {
       contractType: item.contractType,
