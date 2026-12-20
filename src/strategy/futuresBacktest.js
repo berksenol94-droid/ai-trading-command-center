@@ -185,11 +185,17 @@ export function runFuturesBacktest({
     const plan = signal.tradePlan;
     const filters = contractInfoBySymbol?.[symbol];
     const tickSize = Number(filters?.tickSize || 0);
-    const priceToTick = (value) => tickSize > 0
-      ? Number((Math.round(value / tickSize) * tickSize).toFixed(Math.max(0, String(tickSize).split(".")[1]?.length || 0)))
-      : value;
-    const stop = priceToTick(Number(plan.stop));
-    const target = priceToTick(Number(plan.target2));
+    const tickDecimals = tickSize > 0
+      ? Math.max(0, String(tickSize).split(".")[1]?.length || 0) : 10;
+    // Round protective levels conservatively: widen risk, never tighten it by rounding.
+    const priceToTick = (value, mode) => {
+      if (!(tickSize > 0)) return value;
+      const units = value / tickSize;
+      const aligned = mode === "DOWN" ? Math.floor(units + 1e-10) : Math.ceil(units - 1e-10);
+      return Number((aligned * tickSize).toFixed(tickDecimals));
+    };
+    const stop = priceToTick(Number(plan.stop), side === "LONG" ? "DOWN" : "UP");
+    const target = priceToTick(Number(plan.target2), side === "LONG" ? "UP" : "DOWN");
     const valid = side === "LONG" ? stop > 0 && stop < entry && target > entry
       : stop > entry && target > 0 && target < entry;
     if (!valid) return;
@@ -203,14 +209,17 @@ export function runFuturesBacktest({
     const marginQty = free * settings.leverage / entry;
     const rawQty = Math.min(riskQty, marginQty);
     const stepSize = Number(filters?.stepSize || 0);
+    const minQty = Number(filters?.minQty || 0);
     const qtyDecimals = stepSize > 0 ? Math.max(0, String(stepSize).split(".")[1]?.length || 0) : 10;
+    // Anchor quantity increments at Binance minQty, matching the live paper-fill filter logic.
     const qty = stepSize > 0
-      ? Number((Math.floor(rawQty / stepSize + 1e-10) * stepSize).toFixed(qtyDecimals))
+      ? Number((minQty + Math.floor((rawQty - minQty) / stepSize + 1e-10) * stepSize).toFixed(qtyDecimals))
       : rawQty;
     if (!(qty > 0) || !finite(qty)) return;
     const notional = qty * entry;
-    if (filters && (qty < Number(filters.minQty) || qty > Number(filters.maxQty) ||
-        notional < Number(filters.minNotional))) return;
+    if (filters && (qty < minQty || qty > Number(filters.maxQty) ||
+        notional < Number(filters.minNotional) ||
+        (filters.maxNotional != null && notional > Number(filters.maxNotional)))) return;
     const margin = notional / settings.leverage;
     const entryFee = notional * settings.feeRate;
     if (margin + entryFee > free) return;
