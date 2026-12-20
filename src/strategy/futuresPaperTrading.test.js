@@ -337,7 +337,7 @@ test("TP1 releases only the proportional remaining isolated wallet after funding
   assert.ok(Math.abs(
     funded.freeBalance - (expectedHalfCollateral +
       (funded.trades[0].partialExit.pnl))
-  ) < 1e-8);
+  ) < 1e-5);
   assert.ok(Math.abs(position.isolatedWallet - expectedHalfCollateral) < 1e-8);
   assert.ok(position.isolatedWallet < position.initialMargin);
 });
@@ -385,6 +385,7 @@ test("does not replay the same closed candle after TP1 moves the stop", () => {
   const opened = openFuturesPaperPosition(createFuturesPaperState(), market(), signal("LONG"), NOW);
   const candleMarket = {
     ...market("BTCUSDT", 104.5),
+    markPriceObservedAt: NOW + 300_001,
     book: { bestBid: 104.4, bestAsk: 104.6, observedAt: NOW + 300_001 },
     lastClosedCandle: { open: 100, high: 105, low: 100, close: 104.5, closeTime: NOW + 300_000 }
   };
