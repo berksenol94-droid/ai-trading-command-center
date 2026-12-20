@@ -66,6 +66,7 @@ for (let index = 0; index < folds; index += 1) {
     candlesBySymbol: history.candlesBySymbol,
     markPriceCandlesBySymbol: history.markPriceCandlesBySymbol,
     contractInfoBySymbol: history.contractInfoBySymbol,
+    signalsBySymbol: generated.signalsBySymbol,
     fundingBySymbol: history.fundingBySymbol,
     startTime: foldStart,
     endTime: foldEnd,
